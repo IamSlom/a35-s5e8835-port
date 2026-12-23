@@ -620,6 +620,51 @@ def action_mmu_dump(port, trace=False, resume=False):
     return 0
 
 
+def action_mmu_signal(port, trace=False):
+    """MMU-on blk_bread, then return into LK's reply function.
+
+    If blk_bread returns, LK emits an extra 8-byte reply [status, junk] and
+    then returns to the reset stub. If it hangs, nothing arrives.
+    """
+    session = Session(port, trace)
+    session.handshake()
+    ctx = bytearray(0x110)
+    for off, value in ((0x00, 0xC5400000), (0x08, 0), (0x10, 0x14000),
+                       (0x18, 0x200), (0x20, 5), (0xF0, 0xF48BE14C),
+                       (0xF8, STACK_ADDR), (0x100, BLK_BREAD),
+                       (0x108, SPSR_EL1H_MASKED)):
+        struct.pack_into("<Q", ctx, off, value)
+    stack = bytearray(0x20)
+    struct.pack_into("<Q", stack, 0x08, RESET_STUB)
+    session.enter_compressed()
+    cursor = 0
+    cursor = session.write_mem(cursor, CTX_ADDR, bytes(ctx))
+    cursor = session.write_mem(cursor, STACK_ADDR, bytes(stack))
+    cursor = session.write_mem(cursor, REPLY_PTR,
+                               struct.pack("<Q", CTX_ADDR)[:6])
+    session.reset_cursor()
+    print(f"[sig] arm {TX_TRAMPOLINE:#x} <- {CONTEXT_RESTORE:#x}", flush=True)
+    try:
+        session.write_mem(0, TX_TRAMPOLINE,
+                          struct.pack("<Q", CONTEXT_RESTORE), raw=True)
+    except Exception:
+        pass
+    for _ in range(4):
+        try:
+            session.d.out(pkt(102, 0), timeout=5000)
+            data = session.d.inp(8, timeout=6000)
+        except Exception as exc:
+            print(f"[sig] transport ended: {type(exc).__name__}", flush=True)
+            return 1
+        if data[:4] == b"\x66\x00\x00\x00":
+            continue
+        print(f"[sig] extra reply: {data.hex(' ')} "
+              f"-> blk_bread returned, status={struct.unpack('<I', data[:4])[0]:#x}")
+        return 0
+    print("[sig] no signal")
+    return 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -639,6 +684,7 @@ def main():
     sub.add_parser("mmu-read")
     dump = sub.add_parser("mmu-dump")
     dump.add_argument("--resume", action="store_true")
+    sub.add_parser("mmu-signal")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -666,6 +712,8 @@ def main():
             return action_mmu_read(args.port, args.trace)
         if args.cmd == "mmu-dump":
             return action_mmu_dump(args.port, args.trace, args.resume)
+        if args.cmd == "mmu-signal":
+            return action_mmu_signal(args.port, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,

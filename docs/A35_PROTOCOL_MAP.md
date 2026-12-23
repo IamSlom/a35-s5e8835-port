@@ -167,6 +167,21 @@ device hung again. **A positive proof of a successful block read is still
 missing** - the MMU-on call primitive is promising but not yet verified to
 complete the read.
 
+Full block-I/O path analysis:
+
+- `blk_bread(buf, dev, start, count)` / `blk_bwrite(buf, dev, start, count)`
+  are wrappers: they look up a **runtime device object** via `0xf4847a0c`,
+  then call `[dev + 0xa8]` / `[dev + 0xb0]`. There is no static vtable, and
+  `count == 0` returns early.
+- A second argument family exists: `dev_type` in `x4` (`5` = open `sd0`).
+  Passing `x4 = 5` did not change the outcome.
+- MMU-off payload: hang (UFS ring), both read and write.
+- MMU-on function call: first run reached the reset stub (self-reboot), later
+  runs hung. A return into the reply function would re-enter the still-hijacked
+  TX trampoline recursively, so that variant cannot prove anything either.
+- Conclusion: no positive data signal was obtained. Proving block I/O needs a
+  real LK thread context, not a hijacked reply.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
