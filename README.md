@@ -69,8 +69,7 @@ tools/a35_exec.py          non-destructive download-mode client
 tools/sign_bl.py etc.      see the upstream SVE-2026-3546 checkout
 ```
 
-Not in the repo: firmware packages, extracted images, key material, generated
-payloads and logs (see `.gitignore`).
+
 
 ## Environment used
 
