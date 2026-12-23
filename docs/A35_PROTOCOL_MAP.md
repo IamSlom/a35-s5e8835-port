@@ -187,15 +187,19 @@ Full block-I/O path analysis:
 - Conclusion: no positive data signal was obtained, and no remaining
   reply-context variant can produce one. Proving block I/O needs a real LK
   thread context (e.g. the worker callbacks above) or emulation.
-- **Root cause (emulation, 2026-12-23):** using the device node dumped from
+- **Root cause (emulation, 2026-12-23):** using a device node dumped from
   hardware, the read entry `0xf4913224` runs to
   `ldr x8, [x23, #0xc0] ; blr x8` with `x8 = 0` - it jumps to address 0 and
-  aborts into LK's exception handler. The transfer callback at `dev+0xc0` is
-  not installed in a fresh download session. This is a NULL pointer, not a
-  hardware hang. Emulator: `tools/emu_blk.py`.
-  Follow-up idea: if the pointer is installed when the device is actually
-  used (e.g. after a normal host-side partition write), calling `blk_bread`
-  afterwards might succeed.
+  aborts into LK's exception handler. Emulator: `tools/emu_blk.py`.
+- **Correction (2026-12-23):** the dumped node (`0xf4c7a998`, first in the
+  device list) is *not* `sd0`. `sd0` is registered at `0xf482b0a0` with its node
+  in the array at `0xf4c77d48` (stride `0x130`) and real ops installed:
+  `+0xc0 = 0xf482c870`, `+0xc8 = 0xf482ccc8`. The submit wrapper calls
+  `[host+0x118]`. So the NULL jump applies to a different device, and the
+  `sd0` read hang is inside the UFS submit path (consistent with the
+  hardware-hang observations). Emulation with a stub callback completes the
+  function (returns `-1` only because the stub does not write the result
+  field), so the call flow itself is sound.
 - **CACHE is not scratch (2026-12-23):** after a normal-path 1 MiB write of a
   pattern to CACHE (data ack + `102/3` commit both succeeded), the next boot
   showed `SECURE CHECK FAIL : CACHE` - the partition is integrity-checked.

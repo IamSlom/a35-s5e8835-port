@@ -59,6 +59,13 @@ def main():
     mu.mem_write(NODE_PAGE, NODE_DUMP)
 
     node = NODE_PAGE + 8  # list head points at 0xf4c7a998
+    stub = "--stub" in sys.argv
+    if stub:
+        # synthetic transfer callback: just returns 0
+        stub_addr = 0xF4D00000
+        mu.mem_write(node + 0xC0, struct.pack("<Q", stub_addr))
+        mu.mem_write(stub_addr, struct.pack("<I", 0xD65F03C0))  # ret
+        print(f"using synthetic callback at {stub_addr:#x}")
     mu.reg_write(UC_ARM64_REG_X0, node)
     mu.reg_write(UC_ARM64_REG_X1, BUF)
     mu.reg_write(UC_ARM64_REG_W2, 0x14000)
