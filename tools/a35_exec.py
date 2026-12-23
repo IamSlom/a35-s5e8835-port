@@ -777,6 +777,36 @@ def action_prime(port, trace=False):
     return 1
 
 
+CODE_CAVE = 0xF4CE2000
+SUBMIT_SLOT = 0xF4C77E08   # sd0 node (0xf4c77d48) + 0xc0
+
+
+def action_install_hook(port, trace=False):
+    """Install a wrapper at sd0+0xc0, then trigger it with a stock UH rewrite."""
+    session = Session(port, trace)
+    session.handshake()
+    uh = session.part(b"UH")
+    uh_data = (Path(__file__).resolve().parent.parent / "firmware" /
+               "bl_zj2" / "uh.bin").read_bytes()
+    print(f"[hook] UH partition {uh}, {len(uh_data):#x} stock bytes", flush=True)
+    wrapper = payloads.asm(payloads.wrap_marker(CODE_CAVE))
+    session.enter_compressed()
+    cursor = 0
+    cursor = session.write_mem(cursor, SUBMIT_SLOT,
+                               struct.pack("<Q", CODE_CAVE))
+    cursor = session.write_mem(cursor, CODE_CAVE, wrapper)
+    print(f"[hook] installed at {CODE_CAVE:#x}, "
+          f"slot {SUBMIT_SLOT:#x} patched", flush=True)
+    ret = session.put(len(uh_data), uh, 0, head=uh_data)
+    print(f"[hook] stock UH rewrite returned {ret:#x}", flush=True)
+    if ret == 0x5A5A:
+        print("[hook] PASS - wrapper executed in the UFS submit path "
+              "(return value tampered to 0x5a5a)")
+    else:
+        print("[hook] wrapper not observed (expected 0x5a5a from the hook)")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -802,6 +832,7 @@ def main():
     dumpw.add_argument("addr", type=lambda v: int(v, 0))
     dumpw.add_argument("length", type=lambda v: int(v, 0))
     sub.add_parser("prime")
+    sub.add_parser("install-hook")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -837,6 +868,8 @@ def main():
             return action_dump(args.port, args.addr, args.length, args.trace)
         if args.cmd == "prime":
             return action_prime(args.port, args.trace)
+        if args.cmd == "install-hook":
+            return action_install_hook(args.port, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,

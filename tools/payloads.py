@@ -342,6 +342,40 @@ spin:
     """
 
 
+def wrap_marker(cave):
+    """Hook wrapper installed at `cave`: marks DRAM, then calls the original.
+
+    The original sd0 submit callback is 0xf482c870 (static, from the
+    registration code). The wrapper preserves all argument registers.
+    """
+    return f"""
+    sub sp, sp, #0x110
+    stp x29, x30, [sp]
+    stp x0, x1, [sp, #0x10]
+    stp x2, x3, [sp, #0x20]
+    stp x4, x5, [sp, #0x30]
+    stp x6, x7, [sp, #0x40]
+    stp x8, x9, [sp, #0x50]
+    movz x8, #0x3341
+    movk x8, #0x4235, lsl #16
+    movz x9, #0x0400
+    movk x9, #0xf4f0, lsl #16
+    str x8, [x9]
+    ldp x0, x1, [sp, #0x10]
+    ldp x2, x3, [sp, #0x20]
+    ldp x4, x5, [sp, #0x30]
+    ldp x6, x7, [sp, #0x40]
+    ldp x8, x9, [sp, #0x50]
+    movz x10, #0xc870
+    movk x10, #0xf482, lsl #16
+    blr x10
+    movz w0, #0x5a5a
+    ldp x29, x30, [sp]
+    add sp, sp, #0x110
+    ret
+    """
+
+
 if __name__ == "__main__":
     for name in ("MARKER", "PROOF", "PARAM_DUMP", "PARAM_DUMP8", "FUSE_DEMO",
                  "OTP_SCAN", "BLK_WRITE", "BLK_READ"):
