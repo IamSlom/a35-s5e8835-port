@@ -187,6 +187,15 @@ Full block-I/O path analysis:
 - Conclusion: no positive data signal was obtained, and no remaining
   reply-context variant can produce one. Proving block I/O needs a real LK
   thread context (e.g. the worker callbacks above) or emulation.
+- **Root cause (emulation, 2026-12-23):** using the device node dumped from
+  hardware, the read entry `0xf4913224` runs to
+  `ldr x8, [x23, #0xc0] ; blr x8` with `x8 = 0` - it jumps to address 0 and
+  aborts into LK's exception handler. The transfer callback at `dev+0xc0` is
+  not installed in a fresh download session. This is a NULL pointer, not a
+  hardware hang. Emulator: `tools/emu_blk.py`.
+  Follow-up idea: if the pointer is installed when the device is actually
+  used (e.g. after a normal host-side partition write), calling `blk_bread`
+  afterwards might succeed.
 
 Next lead (not yet pursued): the v3 worker calls two indirect callbacks,
 `blr x8` at `0xf48c0b04` (global `0xf4f00670`, argument `0xf48c061c`) and
