@@ -275,6 +275,17 @@ header magic `0xcafe0003` at partition offset `0x700000`, size `0x100`,
 `item[4] = 0` (download status; non-zero in the `UL_KEYS` state),
 `item[6] = "MID"`, `item[13] = "XSG"`.
 A full known-good backup is kept locally as `work/param.bin` (not committed).
+
+Boot state reported to Android (`getprop`), 2026-12-23:
+
+- `ro.boot.flash.locked=1`, `ro.boot.other.locked=1`,
+  `ro.boot.vbmeta.device_state=locked`, `ro.boot.verifiedbootstate=green`
+- `ro.boot.warranty_bit=0`, `ro.boot.rp=11`, `ro.boot.asb=9`,
+  `ro.boot.kg=0x1` (state `Checking`), `ro.boot.kg.bit=00`
+- `ro.boot.ddr_size=8` (GB), `ro.boot.boot_devices=13500000.ufs`
+- `ro.boot.sec_atd.tty=/dev/ttySAC0` (the LK console is the UART)
+- PARAM field offsets are exposed as `ro.boot.*.param.offset`
+  (e.g. `carrierid.param.offset=7340596` = `0x700034`)
 | reset stub | `0xf48023fc` |
 | `INFORM3` / `reboot_in_bl` | `0x1186080c` / `0x11863c00` |
 
