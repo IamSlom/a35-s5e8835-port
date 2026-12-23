@@ -1,5 +1,10 @@
 # KEY2 fuse - status on the A35 (`s5e8835`)
 
+> **DO NOT FUSE YET.** The flash phase cannot run from the MMU-off payload on
+> the A35 (block I/O hangs the UFS ring, `A35_INCIDENT_2.md`). Fusing without a
+> matching flash bricks the phone. An MMU-on execution context has to be built
+> and tested first; `fuse_client.py` refuses `--armed` until then.
+
 > The KEY2 fuse is irreversible. There is no dry run. The only fuse attempt on
 > an s5e8835 device (SM-M356B, `bitiza/m356b-key2-research`) never came back:
 > no boot, no USB, no Download Mode.

@@ -9,6 +9,12 @@ Download-mode research port of the public SVE-2026-3546 proof of concept
 > is a flashing or fusing service. Read `docs/KEY2_STATUS.md` before doing
 > anything on hardware.
 
+> **DO NOT FUSE YET.** The flash phase of the fuse payload is not viable on the
+> A35: block I/O from the MMU-off payload hangs the UFS ring
+> (`docs/A35_INCIDENT_2.md`). A fuse without a matching flash bricks the phone,
+> so no armed run may be attempted until an MMU-on execution context is
+> implemented and tested. `fuse_client.py` refuses `--armed` for this reason.
+
 Status (2026-12-23): EL1 execution proven on an A35, signing profile validated,
 AP re-sign validated, OTP read baseline captured, fuse-payload preflight
 self-tested, block I/O from the MMU-off payload shown not to work. No fuse was

@@ -154,6 +154,11 @@ def main():
                     help="self-test variant: abort right after the magic check")
     args = ap.parse_args()
 
+    if args.armed:
+        raise SystemExit(
+            "refusing --armed: on the A35 the flash phase hangs the UFS ring "
+            "from the MMU-off payload (docs/A35_INCIDENT_2.md). An MMU-on "
+            "execution context is required first - do not fuse.")
     if args.armed and not args.irreversible:
         raise SystemExit("--armed requires --irreversible")
     if args.armed and not args.key:
