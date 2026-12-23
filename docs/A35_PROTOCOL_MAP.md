@@ -179,8 +179,14 @@ Full block-I/O path analysis:
 - MMU-on function call: first run reached the reset stub (self-reboot), later
   runs hung. A return into the reply function would re-enter the still-hijacked
   TX trampoline recursively, so that variant cannot prove anything either.
-- Conclusion: no positive data signal was obtained. Proving block I/O needs a
-  real LK thread context, not a hijacked reply.
+- MMU-on with DAIF unmasked (interrupts enabled): hung as well, so a missing
+  UFS completion interrupt is not the cause.
+- The device open path (`0xf4911f20`) is a locked linked-list lookup and the
+  read/write pointers are installed into the device node at runtime
+  (`+0xa8`/`+0xb0`), so they cannot be resolved from the image.
+- Conclusion: no positive data signal was obtained, and no remaining
+  reply-context variant can produce one. Proving block I/O needs a real LK
+  thread context (e.g. the worker callbacks above) or emulation.
 
 Next lead (not yet pursued): the v3 worker calls two indirect callbacks,
 `blr x8` at `0xf48c0b04` (global `0xf4f00670`, argument `0xf48c061c`) and

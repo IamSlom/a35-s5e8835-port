@@ -620,19 +620,22 @@ def action_mmu_dump(port, trace=False, resume=False):
     return 0
 
 
-def action_mmu_signal(port, trace=False):
+def action_mmu_signal(port, trace=False, unmasked=False):
     """MMU-on blk_bread, then return into LK's reply function.
 
     If blk_bread returns, LK emits an extra 8-byte reply [status, junk] and
     then returns to the reset stub. If it hangs, nothing arrives.
+    unmasked=True runs the call with DAIF unmasked (SPSR 0x5) in case the
+    UFS completion path needs interrupts.
     """
     session = Session(port, trace)
     session.handshake()
+    spsr = 0x5 if unmasked else SPSR_EL1H_MASKED
     ctx = bytearray(0x110)
     for off, value in ((0x00, 0xC5400000), (0x08, 0), (0x10, 0x14000),
                        (0x18, 0x200), (0x20, 5), (0xF0, 0xF48BE14C),
                        (0xF8, STACK_ADDR), (0x100, BLK_BREAD),
-                       (0x108, SPSR_EL1H_MASKED)):
+                       (0x108, spsr)):
         struct.pack_into("<Q", ctx, off, value)
     stack = bytearray(0x20)
     struct.pack_into("<Q", stack, 0x08, RESET_STUB)
@@ -685,6 +688,7 @@ def main():
     dump = sub.add_parser("mmu-dump")
     dump.add_argument("--resume", action="store_true")
     sub.add_parser("mmu-signal")
+    sub.add_parser("mmu-signal-unmasked")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -714,6 +718,8 @@ def main():
             return action_mmu_dump(args.port, args.trace, args.resume)
         if args.cmd == "mmu-signal":
             return action_mmu_signal(args.port, args.trace)
+        if args.cmd == "mmu-signal-unmasked":
+            return action_mmu_signal(args.port, args.trace, unmasked=True)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,
