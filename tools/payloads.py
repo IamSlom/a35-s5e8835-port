@@ -489,12 +489,14 @@ spin:
 """ + CLEAN_RANGE + CRC32
 
 
-def scan_keys(patterns):
+def scan_keys(patterns, mask32=False):
     """Scan LK BSS for several 8-byte patterns.
 
     Each hit is TXed as ((index+1) << 32) | address; the final frame is
     0xffffffffffffffff.  No frame is sent for a pattern without hits.
+    mask32 compares only the low 32 bits (PAC-signed pointers keep those).
     """
+    compare = "cmp w8, w21" if mask32 else "cmp x8, x21"
     blocks = []
     for idx, pat in enumerate(patterns):
         v = int.from_bytes(pat, "little")
@@ -513,7 +515,7 @@ scan_loop_{idx}:
     cmp x19, x20
     b.hs scan_done_{idx}
     ldr x8, [x19]
-    cmp x8, x21
+    {compare}
     b.ne scan_next_{idx}
     movz x8, #{tag:#x}
     lsl x8, x8, #32

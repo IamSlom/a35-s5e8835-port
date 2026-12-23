@@ -908,22 +908,26 @@ def action_otp_state(port, trace=False, resume=False):
     return 1
 
 
-def action_scan_key(port, trace=False):
-    """Scan LK BSS at runtime for the ST2 public key bytes and report hits."""
-    fld_path = Path(__file__).resolve().parent.parent / "firmware" / "bl_zj2" / "fld.bin"
-    fld = fld_path.read_bytes()
-    size = struct.unpack_from("<I", fld, 0)[0] * 512
-    foot = size - 2360
-    ree_x = fld[foot + 624 + 20:foot + 624 + 68]
-    ree_y = fld[foot + 624 + 88:foot + 624 + 136]
-    patterns = [ree_x[:8], ree_x[::-1][:8], ree_y[:8]]
-    labels = ["x BE", "x LE-limbs", "y BE"]
+def action_scan_key(port, trace=False, values=None, mask32=False):
+    """Scan LK BSS at runtime for key representations or explicit values."""
+    if values:
+        patterns = [bytes.fromhex(v) for v in values.split(",")]
+        labels = [f"value {v}" for v in values.split(",")]
+    else:
+        fld_path = Path(__file__).resolve().parent.parent / "firmware" / "bl_zj2" / "fld.bin"
+        fld = fld_path.read_bytes()
+        size = struct.unpack_from("<I", fld, 0)[0] * 512
+        foot = size - 2360
+        ree_x = fld[foot + 624 + 20:foot + 624 + 68]
+        ree_y = fld[foot + 624 + 88:foot + 624 + 136]
+        patterns = [ree_x[:8], ree_x[::-1][:8], ree_y[:8]]
+        labels = ["x BE", "x LE-limbs", "y BE"]
     print("[scan] patterns: " + ", ".join(
         f"{label}={pat.hex()}" for label, pat in zip(labels, patterns)), flush=True)
 
     session = Session(port, trace)
     session.handshake()
-    code = payloads.asm(payloads.scan_keys(patterns))
+    code = payloads.asm(payloads.scan_keys(patterns, mask32=mask32))
     session.boot_payload(code)
     print("[scan] armed - run: a35_exec.py scan-trigger", flush=True)
     return 0
@@ -984,7 +988,11 @@ def main():
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
     otp_state.add_argument("--resume", action="store_true")
-    sub.add_parser("scan-key")
+    scan = sub.add_parser("scan-key")
+    scan.add_argument("--values",
+                      help="comma separated hex patterns (default: ST2 key)")
+    scan.add_argument("--mask32", action="store_true",
+                      help="compare only the low 32 bits (PAC-signed pointers)")
     sub.add_parser("scan-trigger")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
@@ -1030,7 +1038,8 @@ def main():
         if args.cmd == "otp-state":
             return action_otp_state(args.port, args.trace, args.resume)
         if args.cmd == "scan-key":
-            return action_scan_key(args.port, args.trace)
+            return action_scan_key(args.port, args.trace, args.values,
+                                   args.mask32)
         if args.cmd == "scan-trigger":
             return action_scan_trigger(args.port, args.trace)
         if args.cmd == "marker":
