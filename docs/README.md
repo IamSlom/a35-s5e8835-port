@@ -1,0 +1,16 @@
+# Docs index
+
+| Document | What it covers |
+|---|---|
+| [A35_PROTOCOL_MAP.md](A35_PROTOCOL_MAP.md) | Odin protocol, session object, TX trampolines, write primitive, the EL1 chain, LK helpers, OTP ABI observations |
+| [A35_SIGNING_PORT.md](A35_SIGNING_PORT.md) | `s5e8835` signing profile, validation against stock BL, per-image structure, A35-specific findings, `android-resigner` config, re-signed artifacts |
+| [A35_RESOLVER_ZJ2.md](A35_RESOLVER_ZJ2.md) | Nine-row resolver report for `A356EXXUBEZJ2`, manual resolutions, what is left and why |
+| [A35_ZJ2_vs_ZK2.md](A35_ZJ2_vs_ZK2.md) | LK diff between the two A35 builds: ~1 MB changed, BSS +0x1000, Knoxvault strings, hijack vector still present |
+| [A35_INCIDENT_1.md](A35_INCIDENT_1.md) | First exploit session: EL1 execution evidence and the `UL_KEYS` interrupted-download state |
+| [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
+| [ODIN_RECOVERY.md](ODIN_RECOVERY.md) | Stock-flash recovery runbook (`HOME_CSC` keeps data, plain `CSC` wipes) |
+| [WINDOWS_TRANSPORT.md](WINDOWS_TRANSPORT.md) | COM-port / libusb / driver notes for talking to the phone from Windows |
+
+Reference material collected from other researchers lives in `yuki/`
+(`yuki493/s5e8835-sboot-probe`) and in the `m356b-key2-research` checkout one
+directory up.

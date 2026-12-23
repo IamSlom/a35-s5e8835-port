@@ -1,0 +1,28 @@
+# vendor firmware and large binaries - never commit
+firmware/
+odin/
+*.tar.md5
+*.lz4
+sboot.bin
+*.zip
+
+# generated outputs
+work/
+payloads/
+out*.txt
+disasm.pkl
+strings_*.txt
+ap_members.txt
+
+# secret key material
+keys-test/
+signer/keys/
+
+# toolchain caches
+tools/mingw/
+tools/zadig.exe
+target/
+
+# python
+__pycache__/
+*.pyc

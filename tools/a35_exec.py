@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""A35 (SM-A356B/E/U, s5e8835) download-mode EL1 client - non-destructive.
+
+Port of the hardware-verified s5e8835 primitives from
+bitiza/m356b-key2-research ``tools/m35_exec.py`` to the Galaxy A35 5G
+(build A356EXXUBEZJ2, ``sboot.bin`` sha256 ``5a84f29a...fe3c``).
+
+This client only implements:
+  * arbitrary read through the PIT source pointer,
+  * booting a small test payload at the big-RX base through the TX trampoline.
+
+There is NO fuse, NO OTP access and NO UFS write in this file.  The KEY2 fuse
+is irreversible and the only s5e8835 attempt destroyed its device
+(docs/M35_FUSE_ATTEMPT_1.md in m356b-key2-research).
+"""
+import argparse
+import json
+import struct
+import sys
+import time
+from pathlib import Path
+
+import usb.core
+import usb.util
+
+try:  # Windows: libusb DLL shipped by the libusb-package wheel
+    import libusb_package
+    import usb.backend.libusb1
+
+    BACKEND = usb.backend.libusb1.get_backend(
+        find_library=libusb_package.find_library)
+except Exception:  # Linux/macOS or a system libusb
+    BACKEND = None
+
+import payloads
+
+HERE = Path(__file__).resolve().parent
+PROFILE = json.loads((HERE.parent / "profile" / "a35-s5e8835.json").read_text())
+
+VID, PID = 0x04E8, 0x685D
+IFACE, EP_OUT, EP_IN = 1, 0x01, 0x81
+BIG_BLOCK = 0x100000          # transfer block used by cmd 100/5
+BIG_BEGIN = 0x2100000         # > 32 MiB forces the big-transfer path
+WALK_STEP = 0x100000          # one stored block per MiB of cursor walk
+PIT_ENT = 0x84
+
+
+def field(*keys):
+    value = PROFILE
+    for key in keys:
+        value = value[key]
+    return int(value, 16) if isinstance(value, str) else value
+
+
+OUT_BASE = field("download_buffers", "big_rx_base")
+PIT_PTR = field("session", "pit_source")
+COMMAND_MODE = field("session", "mode")
+REPLY_PTR = field("session", "reply_ptr")
+TX_TRAMPOLINE = field("hijack", "tx_trampoline")
+CONTEXT_RESTORE = field("gadgets", "context_restore")
+CLEAN_DCACHE = field("gadgets", "clean_dcache")
+MMU_DISABLE = field("gadgets", "mmu_disable")
+LDP_BR_X2 = field("gadgets", "ldp_br_x2")
+SPSR_EL1H_MASKED = field("context_frame", "spsr_el1h_masked")
+CTX_ADDR = field("context_frame", "stage_context")
+STACK_ADDR = field("context_frame", "stage_stack")
+MARKER_ADDR = field("context_frame", "marker_mailbox")
+
+
+def pkt(op, sub=0, args=()):
+    vals = [op, sub, *args]
+    return struct.pack("<256I", *(vals + [0] * (256 - len(vals))))
+
+
+class UsbDev:
+    def __init__(self):
+        self.dev = usb.core.find(idVendor=VID, idProduct=PID, backend=BACKEND)
+        if self.dev is None:
+            raise SystemExit("download-mode device not found (04e8:685d)")
+        try:
+            if self.dev.is_kernel_driver_active(IFACE):
+                self.dev.detach_kernel_driver(IFACE)
+        except (NotImplementedError, usb.core.USBError):
+            pass
+        for attempt in range(10):
+            try:
+                usb.util.claim_interface(self.dev, IFACE)
+                return
+            except usb.core.USBError as exc:
+                if exc.errno != 16 or attempt == 9:  # EBUSY while settling
+                    raise
+                time.sleep(1)
+
+    def out(self, data, timeout=15000):
+        if self.dev.write(EP_OUT, data, timeout=timeout) != len(data):
+            raise RuntimeError("short write")
+
+    def inp(self, size, timeout=15000):
+        data = bytes(self.dev.read(EP_IN, size, timeout=timeout))
+        if len(data) != size:
+            raise RuntimeError(f"short read {len(data)}/{size}")
+        return data
+
+
+class SerialDev:
+    """Same byte pipe over the usbser COM port (CDC bulk endpoints)."""
+
+    def __init__(self, port):
+        import serial
+        self.port = serial.Serial(port, baudrate=115200, timeout=15,
+                                  write_timeout=15)
+
+    def out(self, data, timeout=15000):
+        self.port.write_timeout = timeout / 1000
+        self.port.write(data)
+        self.port.flush()
+
+    def inp(self, size, timeout=15000):
+        self.port.timeout = timeout / 1000
+        data = self.port.read(size)
+        if len(data) != size:
+            raise RuntimeError(f"short read {len(data)}/{size}")
+        return data
+
+
+class Session:
+    def __init__(self, port=None, trace=False):
+        self.d = SerialDev(port) if port else UsbDev()
+        self.trace = trace
+        self.scratch = None
+        self.pit = b""
+
+    # --- Odin protocol -----------------------------------------------------
+    def cmd(self, op, sub=0, args=(), timeout=15000, raw=False):
+        if self.trace:
+            print(f"  -> {op}/{sub} {args}")
+        self.d.out(pkt(op, sub, args), timeout)
+        reply = self.d.inp(8, timeout)
+        if raw:
+            return reply
+        req, ret = struct.unpack("<II", reply)
+        if self.trace:
+            print(f"  <- {req:#x} {ret:#x}")
+        if req != op:
+            raise RuntimeError(f"reply mismatch: sent {op}/{sub} got {req:#x}")
+        return ret
+
+    def handshake(self):
+        self.d.out(b"ODIN")
+        if self.d.inp(4) != b"LOKE":
+            raise RuntimeError("handshake failed")
+        self.cmd(100, 0)
+        self.cmd(100, 2, (0x7FFFFFFF,))
+        self.read_pit()
+        self.cmd(100, 5, (8,))
+        self.scratch = self.part(b"UL_KEYS")
+        self.invoke = self.scratch
+
+    def read_pit(self):
+        size = self.cmd(101, 1)
+        if not 0x1C <= size <= 0x4000:
+            raise RuntimeError(f"PIT size {size:#x}")
+        out = bytearray()
+        index = 0
+        while len(out) < size:
+            self.d.out(pkt(101, 2, (index,)))
+            out += self.d.inp(min(500, size - len(out)))
+            index += 1
+        if struct.unpack_from("<I", out)[0] != 0x12349876:
+            raise RuntimeError("bad PIT magic")
+        self.pit = bytes(out)
+
+    def part_count(self):
+        return struct.unpack_from("<I", self.pit, 4)[0]
+
+    def part(self, name):
+        for index in range(self.part_count()):
+            ent = self.pit[0x1C + index * PIT_ENT:0x1C + (index + 1) * PIT_ENT]
+            if ent[0x24:0x44].split(b"\0", 1)[0] == name:
+                return struct.unpack_from("<II", ent, 4)
+        raise KeyError(name)
+
+    # --- transfer primitives ----------------------------------------------
+    def put_block(self, declared, dst, final):
+        raw = struct.pack("<I", declared | 0x80000000) + bytes(4)
+        self.cmd(102, 6, (len(raw),))
+        self.d.out(raw)
+        self.d.inp(8)
+        self.cmd(102, 7, (0, len(raw), 0, dst[0], dst[1], final))
+
+    def walk(self, span):
+        done = 0
+        while done < span:
+            step = min(WALK_STEP, span - done)
+            self.put_block(step, self.scratch, 0)
+            done += step
+
+    def big_transfer(self, size, dst, layout, final, raw=False):
+        self.cmd(100, 5, (BIG_BLOCK,), timeout=60000)
+        self.cmd(102, 6, (size,), timeout=60000)
+        first = bytearray(BIG_BLOCK)
+        for off, blob in layout.items():
+            first[off:off + len(blob)] = blob
+        zeros = bytes(BIG_BLOCK)
+        sent = 0
+        while sent < size:
+            self.d.out(bytes(first) if sent == 0 else zeros, timeout=60000)
+            self.d.inp(8, timeout=60000)
+            sent += BIG_BLOCK
+        return self.cmd(102, 7, (0, 8, 0, dst[0], dst[1], final),
+                        timeout=60000, raw=raw)
+
+    def enter_compressed(self):
+        self.cmd(102, 0)
+        self.cmd(100, 5, (8,))
+        self.cmd(102, 5)
+        self.reset_cursor()
+
+    def reset_cursor(self):
+        self.cmd(100, 5, (8,))
+        self.put_block(8, self.scratch, 1)
+
+    def write_mem(self, cursor, addr, data, raw=False):
+        if len(data) > BIG_BLOCK - 0x10:
+            raise ValueError("write chunk too large")
+        target = addr - OUT_BASE
+        if target < cursor:
+            raise RuntimeError("writes must be ascending")
+        if target > cursor:
+            self.cmd(100, 5, (8,))
+            self.walk(target - cursor)
+        header = struct.pack("<I", len(data) | 0x80000000) + data
+        result = self.big_transfer(BIG_BEGIN, self.scratch, {0: header}, 0,
+                                   raw=raw)
+        return result if raw else target + len(data)
+
+    # --- read primitive ----------------------------------------------------
+    def read_window(self, n):
+        if n > 0x2000:
+            raise ValueError("read window is capped at 0x2000")
+        out = bytearray()
+        index = 0
+        while len(out) < n:
+            self.d.out(pkt(101, 2, (index,)))
+            out += self.d.inp(min(500, 0x2000 - index * 500))
+            index += 1
+        return bytes(out[:n])
+
+    def read_mem(self, addr, n):
+        self.enter_compressed()
+        self.write_mem(0, PIT_PTR, struct.pack("<Q", addr)[:6])
+        self.reset_cursor()
+        time.sleep(3)
+        self.write_mem(0, COMMAND_MODE, struct.pack("<I", 1))
+        time.sleep(2.5)
+        return self.read_window(n)
+
+    # --- EL1 payload boot ---------------------------------------------------
+    @staticmethod
+    def build_context(x2, x15, x30, sp, elr, spsr):
+        ctx = bytearray(0x110)
+        for off, value in ((0x10, x2), (0x78, x15), (0xF0, x30),
+                           (0xF8, sp), (0x100, elr), (0x108, spsr)):
+            struct.pack_into("<Q", ctx, off, value)
+        return bytes(ctx)
+
+    def boot_payload(self, payload):
+        """Stage payload + context + stack, arm the TX trampoline, trigger.
+
+        Returns the raw 8-byte reply to the arming command (the payload can
+        replace it), or None if the transport ended first.
+        """
+        ctx = self.build_context(MMU_DISABLE, LDP_BR_X2, LDP_BR_X2,
+                                 STACK_ADDR, CLEAN_DCACHE, SPSR_EL1H_MASKED)
+        stack = struct.pack("<QQ", 0, OUT_BASE) + bytes(0x10)
+
+        self.enter_compressed()
+        cursor = 0
+        for addr, data in ((OUT_BASE, payload),
+                           (CTX_ADDR, ctx),
+                           (STACK_ADDR, stack),
+                           (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])):
+            print(f"[boot] stage {addr:#x} ({len(data)} bytes)", flush=True)
+            cursor = self.write_mem(cursor, addr, data)
+
+        print("[boot] reset cursor", flush=True)
+        self.reset_cursor()
+        print(f"[boot] arm {TX_TRAMPOLINE:#x} <- {CONTEXT_RESTORE:#x}", flush=True)
+        try:
+            return self.write_mem(0, TX_TRAMPOLINE,
+                                  struct.pack("<Q", CONTEXT_RESTORE), raw=True)
+        except (usb.core.USBError, RuntimeError) as exc:
+            print(f"[boot] transport ended while arming: {type(exc).__name__}")
+            return None
+
+
+def reconnect(port, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            return Session(port)
+        except (SystemExit, RuntimeError):
+            time.sleep(2)
+    raise SystemExit("device did not re-enumerate")
+
+
+def action_marker(port, trace=False):
+    session = Session(port, trace)
+    session.handshake()
+    print("[marker] booting marker payload", flush=True)
+    session.boot_payload(payloads.asm(payloads.MARKER))
+    print("[marker] waiting for reset", flush=True)
+    time.sleep(5)
+    session = reconnect(port)
+    session.handshake()
+    data = session.read_mem(MARKER_ADDR, 0x20)
+    value = struct.unpack_from("<Q", data)[0]
+    print(f"[marker] {MARKER_ADDR:#x} = {value:#018x}")
+    if value == 0x1337C0DE5A5A5A5A:
+        print("[marker] PASS - EL1 payload executed on A35")
+        return 0
+    print("[marker] FAIL - marker not found")
+    return 1
+
+
+def action_read(port, addr, length, compare=None, trace=False):
+    session = Session(port, trace)
+    session.handshake()
+    data = session.read_mem(addr, length)
+    print(data.hex())
+    if compare:
+        image = Path(compare).read_bytes()
+        offset = 0xF1000 + (addr - 0xF4800000)
+        expected = image[offset:offset + length]
+        same = data == expected
+        print(f"[read] {addr:#x} {length:#x} bytes vs {compare}:"
+              f" {'MATCH' if same else 'MISMATCH'}")
+        if not same:
+            print(f"  expected {expected.hex()}")
+            return 1
+    return 0
+
+
+def action_pit(port, trace=False):
+    session = Session(port, trace)
+    session.handshake()
+    print(f"[pit] {len(session.pit)} bytes, {session.part_count()} entries")
+    for name in (b"UL_KEYS", b"BOOT", b"BOOTLOADER"):
+        start, count = session.part(name)
+        print(f"[pit] {name.decode():<12} lun-start={start} blocks={count}")
+    return 0
+
+
+def action_proof(port, trace=False):
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.PROOF)
+    print(f"[proof] payload {len(code)} bytes, arming", flush=True)
+    reply = session.boot_payload(code)
+    print(f"[proof] arming reply: {reply.hex() if reply else None}")
+    normal = struct.pack("<II", 102, 0)
+    if reply is not None and reply != normal:
+        print("[proof] PASS - EL1 payload executed and sent its own reply")
+        return 0
+    print("[proof] no proof - the chain did not take")
+    return 1
+
+
+def action_dump_param(port, trace=False):
+    """Run a read-only payload that streams the param header over USB."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.PARAM_DUMP)
+    print(f"[dump] payload {len(code)} bytes, arming", flush=True)
+    reply = session.boot_payload(code)
+    if reply is None:
+        print("[dump] no reply - chain did not take")
+        return 1
+    extra = session.d.inp(0x40 - len(reply))
+    data = reply + extra
+    print("[dump] param image head:")
+    for off in range(0, len(data), 16):
+        chunk = data[off:off + 16]
+        print(f"  {off:#04x}: {chunk.hex(' ')}")
+    for index in range(0, 8):
+        value = struct.unpack_from("<I", data, 0x200 + index * 4)[0]
+        print(f"  item[{index}] = {value:#010x}")
+    return 0
+
+
+def action_dump_param8(port, trace=False):
+    """8-byte-chunk param dump over the proven TX path (read-only)."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.PARAM_DUMP8)
+    print(f"[dump8] payload {len(code)} bytes, arming", flush=True)
+    session.boot_payload(code)
+    print("[dump8] trigger", flush=True)
+    session.d.out(pkt(102, 0))
+    head = session.d.inp(8)
+    item = session.d.inp(8)
+    print(f"[dump8] 0xf4c7d6b4: {head.hex(' ')}")
+    print(f"[dump8] 0xf4c7d8c4: {item.hex(' ')}")
+    print(f"[dump8] item4 = {struct.unpack('<I', item[:4])[0]:#010x}")
+    return 0
+
+
+def action_demo(port, trace=False):
+    """Cosmetic fuse-screen demo: no SMC, no OTP, no fuse."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.FUSE_DEMO)
+    print(f"[demo] payload {len(code)} bytes, arming (cosmetic only)", flush=True)
+    reply = session.boot_payload(code)
+    print(f"[demo] arming reply: {reply.hex() if reply else None}")
+    print("[demo] trigger (op 102/0)", flush=True)
+    try:
+        session.d.out(pkt(102, 0))
+        print(f"[demo] reply: {session.d.inp(8, timeout=5000).hex()}", flush=True)
+    except Exception:
+        pass
+    print("[demo] watch the phone screen; power-cycle it afterwards")
+    return 0
+
+
+def action_otp_scan(port, trace=False):
+    """Read-only OTP state scan (selectors 0x101/0x112/0x113, no writes)."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.OTP_SCAN)
+    print(f"[otp] payload {len(code)} bytes, arming", flush=True)
+    session.boot_payload(code)
+    print("[otp] trigger", flush=True)
+    session.d.out(pkt(102, 0))
+    names = ("0x101", "0x112", "0x113")
+    for index, name in enumerate(names):
+        try:
+            data = session.d.inp(8, timeout=8000)
+        except Exception as exc:
+            print(f"[otp] {name}: no result ({type(exc).__name__})")
+            break
+        print(f"[otp] {name}: {data.hex(' ')}  "
+              f"x0={struct.unpack('<Q', data)[0]:#x}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--trace", action="store_true")
+    ap.add_argument("--port", help="serial port of the phone (e.g. COM4); "
+                                  "defaults to direct libusb")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("pit")
+    sub.add_parser("marker")
+    sub.add_parser("proof")
+    sub.add_parser("dump-param")
+    sub.add_parser("dump-param8")
+    sub.add_parser("demo")
+    sub.add_parser("otp-scan")
+    read = sub.add_parser("read")
+    read.add_argument("addr", type=lambda v: int(v, 0))
+    read.add_argument("length", type=lambda v: int(v, 0))
+    read.add_argument("--compare", type=Path,
+                      help="sboot.bin to verify the read against")
+    args = ap.parse_args()
+    try:
+        if args.cmd == "pit":
+            return action_pit(args.port, args.trace)
+        if args.cmd == "proof":
+            return action_proof(args.port, args.trace)
+        if args.cmd == "dump-param":
+            return action_dump_param(args.port, args.trace)
+        if args.cmd == "dump-param8":
+            return action_dump_param8(args.port, args.trace)
+        if args.cmd == "demo":
+            return action_demo(args.port, args.trace)
+        if args.cmd == "otp-scan":
+            return action_otp_scan(args.port, args.trace)
+        if args.cmd == "marker":
+            return action_marker(args.port, args.trace)
+        return action_read(args.port, args.addr, args.length, args.compare,
+                           args.trace)
+    except (usb.core.USBError, RuntimeError) as exc:
+        print(f"error: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

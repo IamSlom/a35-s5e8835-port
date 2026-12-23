@@ -1,0 +1,173 @@
+# A35 download protocol and exploit chain map
+
+Device: Galaxy A35 5G (SM-A356E), Exynos 1380 (`s5e8835`)
+Firmware analysed: `A356EXXUBEZJ2` (`sboot.bin` sha256
+`5a84f29aff7b03dfcc46793417c0d107aa71656d6e119fe482a2ea09aa02fe3c`)
+LK: slice file `0xf1000`, base `0xf4800000`, end `0xf6000000`,
+BSS `0xf4c44000..0xf5087270`
+
+All addresses below are runtime addresses in the LK image.
+
+---
+
+## 1. Transport
+
+- USB ID `04e8:685d` in Download Mode, interface 1 (CDC data), bulk endpoints
+  `0x01` OUT / `0x81` IN.
+- On Windows the interface can be driven through the inbox `usbser` driver as a
+  COM port; the bootloader speaks the same protocol over it
+  (`ODIN` -> `LOKE` handshake verified). See `WINDOWS_TRANSPORT.md`.
+- **One LOKE session per Download Mode boot.** After a session ends (or is
+  interrupted) the bootloader stops answering until the phone is rebooted.
+
+## 2. Packet format
+
+Every command and reply is a 0x400-byte packet of 256 little-endian `u32`:
+
+```
+word 0 : op
+word 1 : sub
+word 2+: arguments
+```
+
+Replies are 8 bytes: `(op, return)`.
+
+## 3. Ops used by the port
+
+| Op/sub | Meaning | Arguments |
+|---|---|---|
+| `100/0` | protocol version | reply `0x28000` |
+| `100/2` | set max transfer size | `0x7fffffff` |
+| `100/5` | set block size | `8` or `0x100000` |
+| `101/1` | PIT size | - |
+| `101/2` | PIT chunk | index `i` (500 bytes per chunk, `0x2000` total) |
+| `102/0` | enter compressed mode | - |
+| `102/5` | start compressed session | - |
+| `102/6` | declare next transfer | size |
+| `102/7` | commit transfer | `(0, len, 0, dev_type, part_id, final)` |
+
+Scratch/invoke partition: PIT `UL_KEYS` (`dev_type 8`, id `0x64`).
+
+## 4. Session object (`0xf4f0031e`)
+
+| Offset | Address | Role |
+|---|---|---|
+| `+0x00` | `0xf4f0031e` | object start |
+| `+0x04` | `0xf4f00322` | mode word (read at `0xf48be630`, switches block handling) |
+| `+0x08` | `0xf4f00326` | flag compared with 1 at `0xf48be2b4` |
+| `+0x28` | `0xf4f00346` | PIT source pointer (500-byte chunk loop at `0xf48befa4`) |
+| `+0x30` | `0xf4f0034e` | second buffer pointer |
+| `+0x40` | `0xf4f0035e` | reply buffer pointer (fed to TX as `x0`) |
+| `+0x48` | `0xf4f00366` | destination pointer (error reply sends 0x400 bytes from it) |
+| `+0x52` | `0xf4f00370` | PIT staging buffer base |
+
+Notes:
+- The PIT source pointer (`0xf4f00346`) is **re-initialised by the op-101
+  handler**, so the M35-style "repoint for arbitrary read" does not work here.
+- All pointers are stored as packed 6-byte little-endian values, read byte-wise
+  with `ldrb`/`bfi`.
+
+## 5. USB TX path (hijack target)
+
+| Item | Address |
+|---|---|
+| TX trampoline A (all replies) | `0xf4c48fa8` |
+| TX trampoline B (error replies) | `0xf4c48fb0` |
+| Initial values | `0xf480fe9c` / `0xf480febc` |
+| Initialiser | `0xf480fe70` |
+| Trampoline code | `0xf480fe48` (`pacibsp; adrp; ldr x2; autibsp; br x2`) / `0xf480fe5c` |
+| Reply function | `0xf48be14c` |
+
+The reply function sends `[op, ret]` (8 bytes) through A. When `op == -1` it
+also assembles the pointer at `0xf4f00366` and sends `0x400` bytes through B.
+
+## 6. Buffers
+
+| Item | Value |
+|---|---|
+| Big-RX base | `0xc5000000` (size `0x8000000`) |
+| V3 input | base `0x890010000`, size `0x8000000`, slot `0x2000000` (4 slots) |
+| V3 parallel | base `0xce800000`, size `0x7e00000`, slot `0x1e00000` |
+| Decompressor input | `0x898010000` |
+| Decompressor output | `0x89a010000`, block `0x100000`, carried size cap `0x1e00000` |
+
+## 7. Write primitive (cursor walk)
+
+1. `102/0`, `100/5(8)`, `102/5` - enter compressed mode.
+2. `100/5(8)` + `102/6(8)` + send `(len|0x80000000, 0)` + `102/7(0,8,0,8,0x64,1)`
+   - resets the decompressor cursor.
+3. Repeat stored blocks: `102/6(8)` + send `(step|0x80000000, 0)` +
+   `102/7(0,8,0,8,0x64,0)` - advances the output cursor by `step`.
+4. `100/5(0x100000)` + `102/6(0x2100000)` + stream `0x2100000` bytes (first
+   block starts with `len|0x80000000` + data) + `102/7(0,8,0,8,0x64,0)` -
+   writes the data at the walked address.
+
+**Hardware proof:** the chain in section 8 only executes if the writes to
+`0xe0000000`, `0xe0100000`, `0xf4f0035e` and `0xf4c48fa8` all landed.
+
+## 8. EL1 chain (hardware-verified)
+
+```
+error reply (op 101/9 or any op returning -1)
+  -> *TX_TRAMPOLINE_A (0xf4c48fa8)        overwritten with CONTEXT_RESTORE
+  -> CONTEXT_RESTORE (0xf493c8e0)
+       sp = x0 (context), ELR/SPSR from ctx+0x100/0x108, restore x0..x30,
+       ldp x30,x0,[sp],#0x10 ; mov sp,x0 ; mov x0,#-1 ; eret
+  -> CLEAN_DCACHE (0xf481d6e0)             dc csw ; ... ; ret x15
+  -> LDP_BR_X2 (0xf4827a18)                ldp x29,x30,[sp],#0x20; autibsp; br x2
+  -> MMU_DISABLE (0xf481dba4)              clears SCTLR_EL1.M|C ; ret
+  -> payload at 0xc5000000                 EL1, MMU off
+```
+
+Context frame (`0x110` bytes, dlexec layout):
+
+| Offset | Register |
+|---|---|
+| `0x10` | `x2` = `MMU_DISABLE` |
+| `0x78` | `x15` = `LDP_BR_X2` (A35 clean routine returns via `x15`) |
+| `0xf0` | `x30` = `LDP_BR_X2` |
+| `0xf8` | `sp` = stack address |
+| `0x100` | ELR = `CLEAN_DCACHE` |
+| `0x108` | SPSR = `0x3c5` |
+
+Stack: `[0] = 0`, `[8] = 0xc5000000` (payload address returned to via `x30`).
+
+**Proof of execution:** the payload called `0xf480fe9c` (real TX) with the
+runtime-built string `A35EL1OK`. The string exists nowhere in the payload or in
+host-written buffers; the host received `0x45353341` ("A35E") as the reply to
+the next command.
+
+## 9. Useful LK helpers
+
+| Helper | Address |
+|---|---|
+| `blk_bread` (vtable slot `0xa8`) | `0xf4847ba0` (entry `0xf4847b9c`) |
+| `blk_bwrite` (vtable slot `0xb0`) | `0xf4847d9c` (entry `0xf4847d98`) |
+| block API shift | 9 (512-byte sectors; PIT blocks are `1<<12`) |
+| `memcpy` | `0xf485c0e8` |
+| param image base / size | `0xf4c7d6b4` / `0x23300` |
+| param save offset pointer | `0xf4c7d6a0` |
+| param save function | `0xf485eb14` |
+| param items base / item 4 | `0xf4c7d8b4` / `0xf4c7d8c4` |
+| reset stub | `0xf48023fc` |
+| `INFORM3` / `reboot_in_bl` | `0x1186080c` / `0x11863c00` |
+
+## 10. OTP ABI (from the M35 research, **not verified on A35**)
+
+```
+SMC  x0 = 0xC2001014, x1 = selector, x2 = argument, x3 = 0
+  0x16  write KEY2      x2 = &otp_data
+  0x17  use KEY2        x2 = 0
+  0x101 read state      x2 = 0   (diagnostic only)
+otp_data (192 bytes): key[128], key_len, crc32(key), reserved[3]
+```
+
+A35 static observations:
+
+- All 30 `SMC 0xC2001014` call sites in the A35 BL are in **bl2**
+  (selectors `1..0x1f, 0x101, 0x105, 0x106, 0x108, 0x109, 0x10b,
+  0x10d..0x110, 0x112, 0x113, 0x11d, 0x1003, 0xf0000`).
+- No BL component uses `0x16` or `0x17`, and the SMC ID is not materialized as
+  a constant anywhere in the EL3 monitor region, so the EL3 handler for the
+  fuse selectors cannot be located statically.
+- On hardware, the read selectors `0x101`/`0x112`/`0x113` returned `0`.

@@ -1,0 +1,108 @@
+{
+  "device": "Galaxy A35 5G",
+  "models": ["SM-A356B", "SM-A356E", "SM-A356U"],
+  "soc": "s5e8835",
+  "soc_family": "Exynos 1380",
+  "firmware": "A356EXXUBEZJ2",
+  "sboot_sha256": "5a84f29aff7b03dfcc46793417c0d107aa71656d6e119fe482a2ea09aa02fe3c",
+  "lk": {
+    "slice_file_offset": "0xf1000",
+    "base": "0xf4800000",
+    "end": "0xf6000000",
+    "bss_start": "0xf4c44000",
+    "bss_end": "0xf5087270"
+  },
+  "download_buffers": {
+    "input_base": "0x890010000",
+    "input_size": "0x8000000",
+    "input_slot": "0x2000000",
+    "parallel_base": "0xce800000",
+    "parallel_size": "0x7e00000",
+    "parallel_slot": "0x1e00000",
+    "big_rx_base": "0xc5000000",
+    "big_rx_size": "0x8000000",
+    "compressed_out_base": "0x89a010000"
+  },
+  "session": {
+    "base": "0xf4f0031e",
+    "mode": "0xf4f00322",
+    "flag_at_8": "0xf4f00326",
+    "pit_source": "0xf4f00346",
+    "buffer_30": "0xf4f0034e",
+    "reply_ptr": "0xf4f0035e",
+    "dest_ptr": "0xf4f00366",
+    "field_52": "0xf4f00370"
+  },
+  "hijack": {
+    "tx_trampoline": "0xf4c48fa8",
+    "tx_trampoline_error": "0xf4c48fb0",
+    "send_fn": "0xf480fe48",
+    "send_fn_error": "0xf480fe5c",
+    "tx_init": "0xf480fe70",
+    "reinitialize_to": {
+      "tx_trampoline": "0xf480fe9c",
+      "tx_trampoline_error": "0xf480febc"
+    }
+  },
+  "gadgets": {
+    "context_restore": "0xf493c8e0",
+    "clean_dcache": "0xf481d6e0",
+    "mmu_disable": "0xf481dba4",
+    "mmu_enable": "0xf481db4c",
+    "ldp_br_x2": "0xf4827a18",
+    "ldp_br_x2_alternates": ["0xf4840264", "0xf48f4e94"],
+    "reset_stub": "0xf48023fc"
+  },
+  "registers": {
+    "inform3": "0x1186080c",
+    "reboot_in_bl": "0x11863c00"
+  },
+  "block_io": {
+    "blk_bread": "0xf4847ba0",
+    "blk_bwrite": "0xf4847d9c",
+    "blk_bread_vtable_slot": "0xa8",
+    "blk_bwrite_vtable_slot": "0xb0",
+    "block_shift": 9,
+    "block_shift_evidence": "19 call sites convert with lsl/lsr #9 (512-byte sectors)",
+    "pit_partition_shift": 12,
+    "pit_partition_shift_evidence": "PIT BOOTLOADER = 2048 blocks = exactly 8 MiB sboot.bin"
+  },
+  "payload_helpers": {
+    "memcpy": "0xf485c0e8",
+    "param_save": "0xf485eb14",
+    "gadget_mov_x0_x8_ldp_br_x2": "0xf4827a14",
+    "sha256_k_table": "0xf48c79c0",
+    "sha256_k_table_ref": "0xf4857f4c",
+    "sha256_update": "0xf4857e58",
+    "sha256_compress": "0xf4857f24",
+    "compressed_out_base": "0x89a010000",
+    "compressed_block": "0x100000"
+  },
+  "context_frame": {
+    "size": "0x110",
+    "x1": "0x08", "x2": "0x10", "x8": "0x40", "x15": "0x78", "x19": "0x98",
+    "x30": "0xf0", "sp": "0xf8", "elr": "0x100", "spsr": "0x108",
+    "spsr_el1h_masked": "0x3c5",
+    "stage_payload": "0xc5000000",
+    "stage_context": "0xe0000000",
+    "stage_stack": "0xe0100000",
+    "marker_mailbox": "0xe1000000"
+  },
+  "evidence": {
+    "reported_by": "yuki493/s5e8835-sboot-probe, bitiza/m356b-key2-research",
+    "probe_runs": [
+      "yuki493/s5e8835-sboot-probe: A356EXXSBDZH1",
+      "this workspace: A356EXXUBEZJ2 sboot.bin"
+    ],
+    "hardware_verified_on_s5e8835": [
+      "arbitrary read (PIT pointer repoint)",
+      "arbitrary write (decompressor cursor walk)",
+      "EL1 code execution MMU off (TX trampoline hijack)",
+      "block I/O from payload"
+    ],
+    "not_verified_on_s5e8835": [
+      "KEY2 fuse success (one attempt hard-bricked an SM-M356B)",
+      "post-fuse boot chain acceptance"
+    ]
+  }
+}

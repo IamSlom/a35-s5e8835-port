@@ -1,0 +1,30 @@
+[Version]
+Signature = "$Windows NT$"
+Class = USBDevice
+ClassGuid = {88bae032-5a81-49f0-bc3d-a4ff138216d6}
+Provider = %Prov%
+DriverVer = 01/01/2026,1.0.0.0
+
+[Manufacturer]
+%Prov% = Samsung, NTamd64
+
+[Samsung.NTamd64]
+%Device% = WinUSB_Install, USB\VID_04E8&PID_685D&MI_01
+
+[WinUSB_Install]
+Include = winusb.inf
+Needs = WINUSB.NT
+
+[WinUSB_Install.Services]
+Include = winusb.inf
+Needs = WINUSB.NT.Services
+
+[WinUSB_Install.HW]
+AddReg = HW_AddReg
+
+[HW_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{9f543223-cede-4fa3-bb37-0f8e6a3d5c11}"
+
+[Strings]
+Prov = "OpenCode"
+Device = "Samsung Exynos Download Mode (WinUSB)"
