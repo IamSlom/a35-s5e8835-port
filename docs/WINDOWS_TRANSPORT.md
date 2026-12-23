@@ -44,6 +44,11 @@ Conclusion: the PC is not the problem - Odin has nothing to attach to.
 open-source, cross-platform, C++/Qt). It was used successfully to flash stock
 firmware on this A35. Use it instead of Odin for any flashing step.
 
+Evidence for how Brokkr does it: the installed `brokkr.exe` (2.5.0) references
+the Win32 serial API (`CreateFileW`, `SetCommState`, `ReadFile`, `WriteFile`)
+and ships no libusb/WinUSB component - it talks to the phone over the same CDC
+COM port this project uses. That is exactly the interface Odin lacks.
+
 ## Driver restore (when Odin or the Samsung stack is needed again)
 
 The Samsung driver stack is restored by:
