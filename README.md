@@ -9,6 +9,11 @@ Download-mode research port of the public SVE-2026-3546 proof of concept
 > is a flashing or fusing service. Read `docs/KEY2_STATUS.md` before doing
 > anything on hardware.
 
+Status (2026-12-23): EL1 execution proven on an A35, signing profile validated,
+AP re-sign validated, OTP read baseline captured, fuse-payload preflight
+self-tested, block I/O from the MMU-off payload shown not to work. No fuse was
+ever attempted from this work.
+
 ---
 
 ## Device / firmware
@@ -34,12 +39,13 @@ Download-mode research port of the public SVE-2026-3546 proof of concept
 | Own key set | fresh keys, re-signed BL verifies, HMAC triangle closes | `docs/KEY2_STATUS.md` |
 | OTP read selectors | `0x101/0x112/0x113` return `0` (unfused baseline) | on-device |
 | Fuse payload self-test | preflight passes, SMC unreachable with arm word 0 | on-device |
+| Block I/O from payload | **not viable MMU-off**: `blk_bwrite` and `blk_bread` hang the UFS ring | port dies, phone needs a power cycle |
 
 ## What is left
 
 | Item | Type | Status |
 |---|---|---|
-| Block I/O from a payload (CACHE scratch, write + read-back) | reversible HW | not run |
+| MMU-on execution context for the flash phase | build | not started - required before any fuse |
 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | unknown |
 | BL0 accepting the re-signed chain | **irreversible** | unknown |
 | Recovery path (EUB/test points) | planning | none known |
@@ -65,6 +71,13 @@ tools/sign_bl.py etc.      see the upstream SVE-2026-3546 checkout
 
 Not in the repo: firmware packages, extracted images, key material, generated
 payloads and logs (see `.gitignore`).
+
+## Environment used
+
+Windows host, Python 3.12 (capstone, keystone-engine, cryptography, lz4,
+pyserial, pyusb, pytest), Rust 1.100 with the GNU toolchain and MinGW-w64 for
+`android-resigner`. The phone is reached through the inbox USB serial driver
+(`COMx`); see `docs/WINDOWS_TRANSPORT.md`.
 
 ## Quick start (host side)
 

@@ -152,6 +152,17 @@ the next command.
 | reset stub | `0xf48023fc` |
 | `INFORM3` / `reboot_in_bl` | `0x1186080c` / `0x11863c00` |
 
+### 9.1 Block I/O from an MMU-off payload is not viable on A35
+
+Both `blk_bwrite` (pattern to the disposable CACHE partition,
+LUN 0, sector `0x1AD0000`) and `blk_bread` (BOOTLOADER partition) caused the USB
+endpoint to stop responding: the UFS host-controller ring hangs and the phone
+must be power-cycled. No persistent write was observed.
+
+Consequence for a fuse payload: the flash phase cannot run in the MMU-off
+context. It needs an MMU-on execution context (mapped executable memory) before
+any KEY2 write is attempted.
+
 ## 10. OTP ABI (from the M35 research, **not verified on A35**)
 
 ```

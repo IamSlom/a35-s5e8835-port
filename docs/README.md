@@ -7,6 +7,7 @@
 | [A35_RESOLVER_ZJ2.md](A35_RESOLVER_ZJ2.md) | Nine-row resolver report for `A356EXXUBEZJ2`, manual resolutions, what is left and why |
 | [A35_ZJ2_vs_ZK2.md](A35_ZJ2_vs_ZK2.md) | LK diff between the two A35 builds: ~1 MB changed, BSS +0x1000, Knoxvault strings, hijack vector still present |
 | [A35_INCIDENT_1.md](A35_INCIDENT_1.md) | First exploit session: EL1 execution evidence and the `UL_KEYS` interrupted-download state |
+| [A35_INCIDENT_2.md](A35_INCIDENT_2.md) | Second session: block I/O from an MMU-off payload hangs the UFS ring (write and read) |
 | [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
 | [ODIN_RECOVERY.md](ODIN_RECOVERY.md) | Stock-flash recovery runbook (`HOME_CSC` keeps data, plain `CSC` wipes) |
 | [WINDOWS_TRANSPORT.md](WINDOWS_TRANSPORT.md) | COM-port / libusb / driver notes for talking to the phone from Windows |
