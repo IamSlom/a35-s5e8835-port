@@ -9,6 +9,7 @@
 | [A35_INCIDENT_1.md](A35_INCIDENT_1.md) | First exploit session: EL1 execution evidence and the `UL_KEYS` interrupted-download state |
 | [A35_INCIDENT_2.md](A35_INCIDENT_2.md) | Second session: block I/O from an MMU-off payload hangs the UFS ring (write and read) |
 | [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
+| [FUSE_PATH_DESIGN.md](FUSE_PATH_DESIGN.md) | Fuse-path design: OTP ABI evidence, flash-phase strategies, phased sequence with gates, open questions, go/no-go |
 | [ODIN_RECOVERY.md](ODIN_RECOVERY.md) | Stock-flash recovery runbook (`HOME_CSC` keeps data, plain `CSC` wipes) |
 | [WINDOWS_TRANSPORT.md](WINDOWS_TRANSPORT.md) | COM-port / libusb / driver notes for talking to the phone from Windows |
 
