@@ -19,6 +19,7 @@
 | AP-side resign rules | `AP_RESIGNED.tar.md5` produced (all AP images CodeSigned, `system_dlkm` rule added) |
 | OTP read selectors on A35 | `0x101`/`0x112`/`0x113` return `0` (unfused baseline, read-only) |
 | Fuse payload self-test on A35 hardware | preflight passed (`marker 0x110`), `smc16 = smc17 = 0` - the SMC was never reachable with the arm word 0 |
+| Block I/O from an MMU-off payload | **NOT viable on A35**: `blk_bwrite` and `blk_bread` both hang the UFS ring (USB port dies, phone needs a power cycle). No persistent write was made (the target was the disposable CACHE partition) |
 | Fresh key set + HMAC triangle | generated locally (`a35-port/keys-test`), BL re-signed with it, `check ok: True` against our own public keys, `HMAC(KEY2, st1_pub[:136])[:32] == fld` footer |
 | Re-signed BL produced offline | `BL_..._RESIGNED.tar.md5` (test keys, do not flash) |
 | Stock BL + PIT archived | `a35-port/firmware/` |
@@ -27,7 +28,7 @@
 
 | # | Item | Type | What exactly |
 |---|---|---|---|
-| 1 | A35 fuse payload | build | One MMU-off EL1 payload that (a) pre-flights the staged table: magic, entry count, bundle FNV-1a, `otp_data` length/CRC/padding, entry bounds; (b) writes KEY2 `SMC 0xC2001014 x1=0x16 x2=&otp_data`; (c) enables it `x1=0x17`; (d) flashes the re-signed BL partitions with `blk_bwrite`; (e) writes a status mailbox and resets. Must HALT (never reset) on any post-fuse failure. Host side needs the PIT-derived flash table and the staging layout (`0xc5200000` table, `0xc5300000` bundle, `0xe0002000` otp, `0xe0003000` status). |
+| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. **Open:** the flash phase cannot run from the MMU-off payload on A35 (UFS ring hangs on `blk_bwrite`/`blk_bread`), so it needs an MMU-on execution context (mapped executable memory) before any fuse is attempted. |
 | 2 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | Unknown on s5e8835. EL3 may reject the write, or a non-zero return may not mean "nothing happened". Only one real attempt exists (M35) and it bricked the device. |
 | 3 | BL0 accepting the re-signed `fld.bin` | **irreversible** | Unknown. After the fuse, BL0 verifies `fld.bin` with KEY2; if our ST1 HMAC/signature chain is wrong the phone cannot boot and Download Mode is gone. |
 | 4 | Recovery path (EUB/test points) | planning | No reliable path is known for A35. Without one, any post-fuse failure is a hard brick. |

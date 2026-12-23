@@ -444,6 +444,63 @@ def action_otp_scan(port, trace=False):
     return 0
 
 
+def _collect(session, tries=6, count=1):
+    frames = []
+    for _ in range(tries):
+        try:
+            session.d.out(pkt(102, 0), timeout=5000)
+            data = session.d.inp(8, timeout=8000)
+        except Exception:
+            break
+        if struct.unpack("<I", data[:4])[0] == 102:
+            continue
+        frames.append(data)
+        if len(frames) >= count:
+            break
+    return frames
+
+
+def action_blk_write(port, trace=False):
+    """Write a pattern to CACHE from an EL1 payload (reversible scratch)."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.BLK_WRITE)
+    print(f"[blk] write payload {len(code)} bytes, arming", flush=True)
+    session.boot_payload(code)
+    frames = _collect(session)
+    if not frames:
+        print("[blk] no report")
+        return 1
+    status, tag = struct.unpack("<II", frames[0])
+    print(f"[blk] blk_bwrite status={status:#x} tag={tag:#x}")
+    return 0 if status == 0 else 1
+
+
+def action_blk_read(port, trace=False):
+    """Read the BOOTLOADER partition back from an EL1 payload (pure read)."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.BLK_READ)
+    print(f"[blk] read payload {len(code)} bytes, arming", flush=True)
+    session.boot_payload(code)
+    frames = _collect(session, count=2)
+    if not frames:
+        print("[blk] no report")
+        return 1
+    first = struct.unpack("<Q", frames[0])[0]
+    local = (Path(__file__).resolve().parent.parent / "firmware" /
+             "sboot.bin")
+    expected = struct.unpack("<Q", local.read_bytes()[:8])[0] if local.is_file() else None
+    print(f"[blk] read back  {first:#018x}")
+    if expected is not None:
+        print(f"[blk] local sboot {expected:#018x} -> "
+              f"{'MATCH' if first == expected else 'MISMATCH'}")
+    if len(frames) > 1:
+        status = struct.unpack("<I", frames[1][:4])[0]
+        print(f"[blk] blk_bread status={status:#x}")
+    return 0 if expected is not None and first == expected else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -458,6 +515,8 @@ def main():
     sub.add_parser("dump-param8")
     sub.add_parser("demo")
     sub.add_parser("otp-scan")
+    sub.add_parser("blk-write")
+    sub.add_parser("blk-read")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -477,6 +536,10 @@ def main():
             return action_demo(args.port, args.trace)
         if args.cmd == "otp-scan":
             return action_otp_scan(args.port, args.trace)
+        if args.cmd == "blk-write":
+            return action_blk_write(args.port, args.trace)
+        if args.cmd == "blk-read":
+            return action_blk_read(args.port, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,

@@ -198,9 +198,127 @@ spin:
 """
 
 
+CLEAN_RANGE = """
+clean_range:
+    cbz x1, clean_done
+    mrs x9, ctr_el0
+    lsr x9, x9, #16
+    and x9, x9, #0xf
+    mov w10, #4
+    lsl x9, x10, x9
+    sub x11, x9, #1
+    bic x0, x0, x11
+    add x1, x1, x0
+    add x1, x1, x11
+clean_loop:
+    cmp x0, x1
+    b.hs clean_done
+    dc civac, x0
+    add x0, x0, x9
+    b clean_loop
+clean_done:
+    dsb sy
+    isb
+    ret
+"""
+
+INVAL_RANGE = """
+inval_range:
+    cbz x1, inval_done
+    mrs x9, ctr_el0
+    lsr x9, x9, #16
+    and x9, x9, #0xf
+    mov w10, #4
+    lsl x9, x10, x9
+    sub x11, x9, #1
+    bic x0, x0, x11
+    add x1, x1, x0
+    add x1, x1, x11
+inval_loop:
+    cmp x0, x1
+    b.hs inval_done
+    dc ivac, x0
+    add x0, x0, x9
+    b inval_loop
+inval_done:
+    dsb sy
+    isb
+    ret
+"""
+
+# Writes a 64-bit counter pattern to 512 bytes of CACHE (LUN 0, sector
+# 0x1AD0000) and reports the blk_bwrite return code.
+BLK_WRITE = """
+    movz x9, #0xbeef
+    movk x9, #0xdead, lsl #16
+    movk x9, #0x1234, lsl #32
+    movk x9, #0x5678, lsl #48
+    mov w10, #0
+fill:
+    str x9, [sp, x10]
+    add x9, x9, #1
+    add w10, w10, #8
+    cmp w10, #0x200
+    b.ne fill
+    mov x0, sp
+    mov w1, #0x200
+    bl clean_range
+    mov x0, sp
+    mov w1, #0
+    movz w2, #0x0000
+    movk w2, #0x01ad, lsl #16
+    mov w3, #0x200
+    movz x16, #0x7d98
+    movk x16, #0xf484, lsl #16
+    blr x16
+    str w0, [sp, #0x200]
+    mov w8, #1
+    str w8, [sp, #0x204]
+    add x0, sp, #0x200
+    mov w1, #8
+    movz x9, #0xfe9c
+    movk x9, #0xf480, lsl #16
+    blr x9
+spin:
+    b spin
+""" + CLEAN_RANGE
+
+# Reads 512 bytes of the BOOTLOADER partition (LUN 0, sector 0x14000) and
+# reports the first word plus the blk_bread return code. Pure read.
+BLK_READ = """
+    mov x0, sp
+    mov w1, #0x200
+    bl inval_range
+    mov x0, sp
+    mov w1, #0
+    movz w2, #0x4000
+    movk w2, #0x0001, lsl #16
+    mov w3, #0x200
+    movz x16, #0x7b9c
+    movk x16, #0xf484, lsl #16
+    blr x16
+    str w0, [sp, #0x200]
+    mov x0, sp
+    mov w1, #0x200
+    bl inval_range
+    mov x0, sp
+    mov w1, #8
+    movz x9, #0xfe9c
+    movk x9, #0xf480, lsl #16
+    blr x9
+    add x0, sp, #0x200
+    mov w1, #8
+    movz x9, #0xfe9c
+    movk x9, #0xf480, lsl #16
+    blr x9
+spin:
+    b spin
+""" + INVAL_RANGE
+
+
 if __name__ == "__main__":
     for name in ("MARKER", "PROOF", "PARAM_DUMP", "PARAM_DUMP8", "FUSE_DEMO",
-                 "OTP_SCAN"):
+                 "OTP_SCAN", "BLK_WRITE", "BLK_READ"):
         code = asm(globals()[name])
         print(f"{name}: {len(code)} bytes")
         print(code.hex())
