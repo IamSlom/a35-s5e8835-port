@@ -376,9 +376,122 @@ def wrap_marker(cave):
     """
 
 
+def slot_names():
+    """TX the first 8 bytes of every device-node name in the sd array."""
+    return """
+    movz x19, #0x7d48
+    movk x19, #0xf4c7, lsl #16
+    movz x21, #0x7d40
+    movk x21, #0xf4c7, lsl #16
+    ldr w20, [x21]
+    str x20, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+    cbz w20, done
+name_loop:
+    ldr x22, [x19, #0x18]
+    cbz x22, no_name
+    ldr x23, [x22]
+    b send_name
+no_name:
+    mov x23, xzr
+send_name:
+    str x23, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+    add x19, x19, #0x130
+    subs w20, w20, #1
+    b.ne name_loop
+done:
+spin:
+    b spin
+    """
+
+
+CRC32 = """
+crc32:
+    mvn w2, wzr
+    movz w8, #0x8320
+    movk w8, #0xedb8, lsl #16
+crc_byte:
+    cbz x1, crc_done
+    ldrb w4, [x0], #1
+    eor w2, w2, w4
+    mov w5, #8
+crc_bit:
+    lsr w6, w2, #1
+    and w7, w2, #1
+    cbz w7, crc_skip
+    eor w6, w6, w8
+crc_skip:
+    mov w2, w6
+    subs w5, w5, #1
+    b.ne crc_bit
+    sub x1, x1, #1
+    b crc_byte
+crc_done:
+    mvn w2, w2
+    ret
+"""
+
+# Read-only OTP state check: builds otp_data from the 32-byte key staged at
+# 0xc5400000 and issues SMC 0xC2001014 with x1=0x100 (CHECK, no write).
+OTP_STATE = """
+    mov x0, sp
+    mov w1, #0xa0
+zero_loop:
+    cbz w1, zero_done
+    strb wzr, [x0], #1
+    subs w1, w1, #1
+    b.ne zero_loop
+zero_done:
+    movz x0, #0x0000
+    movk x0, #0xc540, lsl #16
+    mov x1, sp
+    mov w2, #0x20
+copy_loop:
+    cbz w2, copy_done
+    ldrb w3, [x0], #1
+    strb w3, [x1], #1
+    subs w2, w2, #1
+    b.ne copy_loop
+copy_done:
+    mov w8, #0x20
+    str w8, [sp, #0x80]
+    movz x0, #0x0000
+    movk x0, #0xc540, lsl #16
+    mov x1, #0x20
+    bl crc32
+    str w2, [sp, #0x84]
+    mov x0, sp
+    mov w1, #0xa0
+    bl clean_range
+    movz x0, #0x1014
+    movk x0, #0xc200, lsl #16
+    mov w1, #0x100
+    mov x2, sp
+    mov x3, #0
+    smc #0
+    str x0, [sp, #0xa0]
+    add x0, sp, #0xa0
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+spin:
+    b spin
+""" + CLEAN_RANGE + CRC32
+
+
 if __name__ == "__main__":
     for name in ("MARKER", "PROOF", "PARAM_DUMP", "PARAM_DUMP8", "FUSE_DEMO",
-                 "OTP_SCAN", "BLK_WRITE", "BLK_READ"):
+                 "OTP_SCAN", "BLK_WRITE", "BLK_READ", "OTP_STATE"):
         code = asm(globals()[name])
         print(f"{name}: {len(code)} bytes")
         print(code.hex())

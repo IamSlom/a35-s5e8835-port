@@ -807,6 +807,107 @@ def action_install_hook(port, trace=False):
     return 0
 
 
+def action_slot_names(port, trace=False):
+    """Find sd0's slot index by dumping all device-node names."""
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.slot_names())
+    print(f"[names] payload {len(code)} bytes, arming", flush=True)
+    session.boot_payload(code)
+    frames = []
+    for attempt in range(8):
+        try:
+            session.d.out(pkt(102, 0), timeout=5000)
+            frame = session.d.inp(8, timeout=5000)
+        except Exception as exc:
+            print(f"[names] transport ended: {type(exc).__name__}")
+            break
+        if not frames and frame[:4] == b"\x66\x00\x00\x00":
+            continue
+        frames.append(frame)
+    for index, frame in enumerate(frames):
+        text = frame.split(b"\0", 1)[0]
+        print(f"  slot {index}: {frame.hex(' ')}  {text!r}")
+    return 0
+
+
+def action_patch_registration(port, trace=False):
+    """Point sd0's registration at the code cave, then trigger with a stock
+    UH rewrite.  If the wrapper runs, the commit reply should read 0x5a5a."""
+    session = Session(port, trace)
+    session.handshake()
+    uh = session.part(b"UH")
+    uh_data = (Path(__file__).resolve().parent.parent / "firmware" /
+               "bl_zj2" / "uh.bin").read_bytes()
+    patch = bytes.fromhex("a8 25 00 f0") + bytes.fromhex("08 01 00 91")
+    session.enter_compressed()
+    cursor = 0
+    cursor = session.write_mem(cursor, 0xF482B124, patch[:4])
+    cursor = session.write_mem(cursor, 0xF482B130, patch[4:])
+    print("[reg] registration patch applied", flush=True)
+    ret = session.put(len(uh_data), uh, 0, head=uh_data)
+    print(f"[reg] stock UH rewrite returned {ret:#x}", flush=True)
+    if ret == 0x5A5A:
+        print("[reg] PASS - wrapper executed in the UFS submit path")
+    else:
+        print("[reg] wrapper return not propagated")
+    return 0
+
+
+def action_otp_state(port, trace=False, resume=False):
+    """Read-only OTP key-state check (SMC selector 0x100, no write)."""
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    code = payloads.asm(payloads.OTP_STATE)
+    key = bytes(range(0x20))  # dummy key, only used for the compare
+    ctx = bytearray(0x110)
+    for off, value in ((0x10, MMU_DISABLE), (0x78, LDP_BR_X2), (0xF0, LDP_BR_X2),
+                       (0xF8, STACK_ADDR), (0x100, CLEAN_DCACHE),
+                       (0x108, SPSR_EL1H_MASKED)):
+        struct.pack_into("<Q", ctx, off, value)
+    stack = struct.pack("<QQ", 0, OUT_BASE) + bytes(0x10)
+    session.enter_compressed()
+    cursor = 0
+    cursor = session.write_mem(cursor, 0xC5400000, key)
+    cursor = session.write_mem(cursor, CTX_ADDR, bytes(ctx))
+    cursor = session.write_mem(cursor, STACK_ADDR, stack)
+    cursor = session.write_mem(cursor, REPLY_PTR,
+                               struct.pack("<Q", CTX_ADDR)[:6])
+    session.reset_cursor()
+    print("[otp] arm trampoline", flush=True)
+    try:
+        session.write_mem(0, TX_TRAMPOLINE,
+                          struct.pack("<Q", CONTEXT_RESTORE), raw=True)
+    except Exception:
+        pass
+    session.d.port.close()
+    trigger = SerialDev(port)
+    for _ in range(8):
+        try:
+            trigger.out(pkt(102, 0), timeout=5000)
+            data = trigger.inp(8, timeout=6000)
+        except Exception as exc:
+            print(f"[otp] transport ended: {type(exc).__name__}")
+            return 1
+        if data[:4] == b"\x66\x00\x00\x00":
+            continue
+        value = struct.unpack("<Q", data)[0]
+        print(f"[otp] check 0x100 returned {value:#x}")
+        meaning = {0: "valid key", 0x3000213: "invalid key",
+                   0x3000214: "not programmed yet"}.get(value, "unknown")
+        print(f"[otp] -> {meaning}")
+        return 0
+    print("[otp] no result")
+    return 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -833,6 +934,10 @@ def main():
     dumpw.add_argument("length", type=lambda v: int(v, 0))
     sub.add_parser("prime")
     sub.add_parser("install-hook")
+    sub.add_parser("slot-names")
+    sub.add_parser("patch-registration")
+    otp_state = sub.add_parser("otp-state")
+    otp_state.add_argument("--resume", action="store_true")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -870,6 +975,12 @@ def main():
             return action_prime(args.port, args.trace)
         if args.cmd == "install-hook":
             return action_install_hook(args.port, args.trace)
+        if args.cmd == "slot-names":
+            return action_slot_names(args.port, args.trace)
+        if args.cmd == "patch-registration":
+            return action_patch_registration(args.port, args.trace)
+        if args.cmd == "otp-state":
+            return action_otp_state(args.port, args.trace, args.resume)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,

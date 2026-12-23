@@ -300,3 +300,37 @@ A35 static observations:
   a constant anywhere in the EL3 monitor region, so the EL3 handler for the
   fuse selectors cannot be located statically.
 - On hardware, the read selectors `0x101`/`0x112`/`0x113` returned `0`.
+
+### 10.1 ROM secure-boot key path in LK (structure only, no key material)
+
+LK contains Samsung's factory path for the ROM secure boot key:
+
+| Function | Role | SMC |
+|---|---|---|
+| `0xf481966c` | check the key (`otp_data` from a 32-byte key) | `0xC2001014, x1=0x100, x2=&otp_data` |
+| `0xf4819478` | program the key | `0xC2001014, x1=1, x2=&otp_data` |
+| `0xf48193d0` | OTP software block enable | `0xC2001014, x1=0x1003` |
+
+Return values of the check (from LK's own messages):
+
+- `0` - "valid key"
+- `0x3000213` - "invalid key"
+- `0x3000214` - "hasn't been programed yet" (caller then programs it)
+
+The `otp_data` layout built by LK matches the fuse payload exactly:
+32-byte key at `+0x00`, `key_len` at `+0x80`, CRC32 at `+0x84`, cache cleaned
+before the SMC.
+
+> **Do not call the program function.** It writes the secure boot OTP. The
+> check (`0x100`) is the only read-only use.
+
+This is real evidence that the `0x16`/`0x17` selector pair from the M35
+research is not the only (and possibly not the correct) ABI for s5e8835.
+
+Hardware observation (2026-12-23): issuing the `0x100` check from an EL1 payload
+with a synthetic 32-byte key **crashed the device** (black screen, needed a
+reboot). Emulation of the same payload (`tools/emu_otp.py`) shows the payload
+itself was correct at the SMC (`x0=0xC2001014, x1=0x100, x2=&otp_data`,
+`key_len=0x20`, CRC matches), so the crash came from EL3's handling of the
+selector with a non-matching key. Do not retry OTP selectors with synthetic
+key material.
