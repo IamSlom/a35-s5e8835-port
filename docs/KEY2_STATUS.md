@@ -25,6 +25,7 @@
 | OTP read selectors on A35 | `0x101`/`0x112`/`0x113` return `0` (unfused baseline, read-only) |
 | Fuse payload self-test on A35 hardware | preflight passed (`marker 0x110`), `smc16 = smc17 = 0` - the SMC was never reachable with the arm word 0 |
 | Block I/O from an MMU-off payload | **NOT viable on A35**: `blk_bwrite` and `blk_bread` both hang the UFS ring (USB port dies, phone needs a power cycle). No persistent write was made (the target was the disposable CACHE partition) |
+| LK memory dump channel | payload reads LK memory and streams it over USB in 8-byte chunks (`a35_exec.py dump ADDR LEN`); first capture at `0xf4f00660` |
 | Fresh key set + HMAC triangle | generated locally (`a35-port/keys-test`), BL re-signed with it, `check ok: True` against our own public keys, `HMAC(KEY2, st1_pub[:136])[:32] == fld` footer |
 | Re-signed BL produced offline | `BL_..._RESIGNED.tar.md5` (test keys, do not flash) |
 | Stock BL + PIT archived | `a35-port/firmware/` |

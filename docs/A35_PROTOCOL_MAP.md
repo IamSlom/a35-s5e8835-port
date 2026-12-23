@@ -197,6 +197,27 @@ from the image alone. Hijacking one would give code execution inside the
 worker thread, where block I/O is native - that is the right place for a
 future flash phase.
 
+### 8.2 Memory dump channel (works)
+
+`payloads.mem_dump(addr, chunks)` copies 8 bytes at a time to the aligned
+stack and calls the USB TX (`0xf480fe9c`) in a loop, keeping state in
+callee-saved `x19/x20`. This gives an arbitrary read of LK memory from our own
+EL1 code, in 8-byte chunks.
+
+First capture (`0x40` bytes at `0xf4f00660`):
+
+```
+0xf4f00660: 08 00 00 00 00 00 00 00  00 00 e0 01 00 00 00 00
+0xf4f00670: 34 c1 93 f4 00 00 00 00  e0 4c 86 f4 00 00 00 00
+0xf4f00680: 98 4d 86 f4 00 00 00 00  94 4c 86 f4 00 00 00 00
+0xf4f00690: 4c 4b 86 f4 00 00 00 00  c0 01 29 f5 00 00 00 00
+```
+
+Resolved pointers: `0xf4f00670 -> 0xf493c134` (the worker callback),
+`0xf4f00678 -> 0xf4864ce0`, `0xf4f00680 -> 0xf4864d98`,
+`0xf4f00688 -> 0xf4864c94`, `0xf4f00690 -> 0xf4864b4c`,
+`0xf4f00698 -> 0xf52901c0`.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |

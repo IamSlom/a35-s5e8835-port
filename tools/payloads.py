@@ -316,6 +316,32 @@ spin:
 """ + INVAL_RANGE
 
 
+def mem_dump(addr, chunks):
+    """Payload that TXes `chunks` x 8 bytes from addr, then spins.
+
+    Uses callee-saved x19/x20 because the TX function may clobber x0-x15.
+    """
+    return f"""
+    movz x19, #{addr & 0xFFFF:#x}
+    movk x19, #{(addr >> 16) & 0xFFFF:#x}, lsl #16
+    movk x19, #{(addr >> 32) & 0xFFFF:#x}, lsl #32
+    mov w20, #{chunks}
+dump_loop:
+    ldr x13, [x19]
+    str x13, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+    add x19, x19, #8
+    subs w20, w20, #1
+    b.ne dump_loop
+spin:
+    b spin
+    """
+
+
 if __name__ == "__main__":
     for name in ("MARKER", "PROOF", "PARAM_DUMP", "PARAM_DUMP8", "FUSE_DEMO",
                  "OTP_SCAN", "BLK_WRITE", "BLK_READ"):

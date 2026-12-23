@@ -668,6 +668,37 @@ def action_mmu_signal(port, trace=False, unmasked=False):
     return 1
 
 
+def action_dump(port, addr, length, trace=False):
+    """Dump LK memory in 8-byte TX chunks (read-only)."""
+    if length % 8 or length > 0x400:
+        raise SystemExit("length must be a multiple of 8, max 0x400")
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.mem_dump(addr, length // 8))
+    print(f"[dump] {length:#x} bytes from {addr:#x}, payload {len(code)} bytes",
+          flush=True)
+    session.boot_payload(code)
+    try:
+        session.d.out(pkt(102, 0), timeout=5000)
+    except Exception:
+        pass
+    data = bytearray()
+    for _ in range(length // 8 + 4):
+        try:
+            frame = session.d.inp(8, timeout=6000)
+        except Exception as exc:
+            print(f"[dump] stopped at {len(data):#x}: {type(exc).__name__}")
+            break
+        if not data and frame[:4] == b"\x66\x00\x00\x00":
+            continue
+        data += frame
+        if len(data) >= length:
+            break
+    for off in range(0, len(data), 16):
+        print(f"  {addr + off:#010x}: {data[off:off + 16].hex(' ')}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -689,6 +720,9 @@ def main():
     dump.add_argument("--resume", action="store_true")
     sub.add_parser("mmu-signal")
     sub.add_parser("mmu-signal-unmasked")
+    dumpw = sub.add_parser("dump")
+    dumpw.add_argument("addr", type=lambda v: int(v, 0))
+    dumpw.add_argument("length", type=lambda v: int(v, 0))
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -720,6 +754,8 @@ def main():
             return action_mmu_signal(args.port, args.trace)
         if args.cmd == "mmu-signal-unmasked":
             return action_mmu_signal(args.port, args.trace, unmasked=True)
+        if args.cmd == "dump":
+            return action_dump(args.port, args.addr, args.length, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,
