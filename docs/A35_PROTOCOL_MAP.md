@@ -196,6 +196,12 @@ Full block-I/O path analysis:
   Follow-up idea: if the pointer is installed when the device is actually
   used (e.g. after a normal host-side partition write), calling `blk_bread`
   afterwards might succeed.
+- **CACHE is not scratch (2026-12-23):** after a normal-path 1 MiB write of a
+  pattern to CACHE (data ack + `102/3` commit both succeeded), the next boot
+  showed `SECURE CHECK FAIL : CACHE` - the partition is integrity-checked.
+  Do not use it for experiments. Recovery: stock flash with `HOME_CSC`.
+  A normal-path partition write from a live session does work mechanically
+  (this is the path Brokkr uses).
 
 Next lead (not yet pursued): the v3 worker calls two indirect callbacks,
 `blr x8` at `0xf48c0b04` (global `0xf4f00670`, argument `0xf48c061c`) and
