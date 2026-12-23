@@ -161,6 +161,12 @@ observable from the host). The phone returned to the `UL_KEYS` interrupted-
 download screen, which any interrupted session produces and a stock flash
 clears.
 
+Follow-up attempt (`mmu-dump`): chain `blk_bread` into LK's error-reply sender
+so the phone streams the read bytes back over USB. No dump arrived and the
+device hung again. **A positive proof of a successful block read is still
+missing** - the MMU-on call primitive is promising but not yet verified to
+complete the read.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
