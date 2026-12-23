@@ -153,6 +153,14 @@ which the MMU-off payload cannot do (the UFS ring hangs). No executable mapping
 of our own code is needed. `a35_exec.py mmu-read` uses it to read the
 BOOTLOADER partition and then reboot through the reset stub.
 
+First hardware result (2026-12-23): the device **warm-rebooted on its own**
+after the call, i.e. control reached the reset stub - the MMU-off attempts
+instead left the USB ring hung until a manual power cycle. A fault-reboot
+cannot be excluded yet without a positive data signal (the read buffer is not
+observable from the host). The phone returned to the `UL_KEYS` interrupted-
+download screen, which any interrupted session produces and a stock flash
+clears.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
