@@ -137,6 +137,22 @@ runtime-built string `A35EL1OK`. The string exists nowhere in the payload or in
 host-written buffers; the host received `0x45353341` ("A35E") as the reply to
 the next command.
 
+### 8.1 MMU-on function call
+
+`CONTEXT_RESTORE` erets to any `ELR` with `x0..x30` restored from the frame and
+the MMU untouched. Setting `ELR` to an LK function therefore calls it with full
+argument control in LK's own context:
+
+```
+frame: x0..x3 = arguments, x30 = return address (e.g. RESET_STUB),
+       sp = valid stack, ELR = function, SPSR = 0x3c5
+```
+
+This is the route for block I/O: `blk_bread` / `blk_bwrite` run with the MMU on,
+which the MMU-off payload cannot do (the UFS ring hangs). No executable mapping
+of our own code is needed. `a35_exec.py mmu-read` uses it to read the
+BOOTLOADER partition and then reboot through the reset stub.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
