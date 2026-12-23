@@ -925,25 +925,33 @@ def action_scan_key(port, trace=False):
     session.handshake()
     code = payloads.asm(payloads.scan_keys(patterns))
     session.boot_payload(code)
-    print("[scan] collecting", flush=True)
-    index = 0
-    for _ in range(60):
+    print("[scan] armed - run: a35_exec.py scan-trigger", flush=True)
+    return 0
+
+
+def action_scan_trigger(port, trace=False):
+    """Trigger the armed scanner and decode the tagged hits."""
+    labels = ["x BE", "x LE-limbs", "y BE"]
+    s = SerialDev(port)
+    for _ in range(30):
         try:
-            frame = session.d.inp(8, timeout=6000)
+            s.out(pkt(102, 0), timeout=5000)
+            frame = s.inp(8, timeout=5000)
         except Exception as exc:
             print(f"[scan] stopped: {type(exc).__name__}")
-            break
+            return 1
         value = struct.unpack("<Q", frame)[0]
-        if value == 0xFFFFFFFFFFFFFFFF:
-            print("[scan] end marker")
-            break
-        if value == 0xFFFFFFFFFFFFFFFE:
-            index += 1
-            print(f"[scan] {labels[index] if index < len(labels) else index}: "
-                  f"done")
+        if value >> 32 == 0x66 and value & 0xFFFFFFFF == 0:
             continue
-        print(f"[scan] hit {labels[index]}: {value:#x}", flush=True)
-    return 0
+        if value == 0xFFFFFFFFFFFFFFFF:
+            print("[scan] end marker - all patterns scanned")
+            return 0
+        tag = value >> 32
+        addr = value & 0xFFFFFFFF
+        name = labels[tag - 1] if 0 < tag <= len(labels) else f"tag {tag}"
+        print(f"[scan] hit {name}: {addr:#x}", flush=True)
+    print("[scan] no end marker")
+    return 1
 
 
 def main():
@@ -977,6 +985,7 @@ def main():
     otp_state = sub.add_parser("otp-state")
     otp_state.add_argument("--resume", action="store_true")
     sub.add_parser("scan-key")
+    sub.add_parser("scan-trigger")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -1022,6 +1031,8 @@ def main():
             return action_otp_state(args.port, args.trace, args.resume)
         if args.cmd == "scan-key":
             return action_scan_key(args.port, args.trace)
+        if args.cmd == "scan-trigger":
+            return action_scan_trigger(args.port, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,

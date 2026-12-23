@@ -490,11 +490,15 @@ spin:
 
 
 def scan_keys(patterns):
-    """Scan LK BSS for several 8-byte patterns; TX hits, 0xfffffffffffffffe
-    after each pattern, 0xffffffffffffffff at the end."""
+    """Scan LK BSS for several 8-byte patterns.
+
+    Each hit is TXed as ((index+1) << 32) | address; the final frame is
+    0xffffffffffffffff.  No frame is sent for a pattern without hits.
+    """
     blocks = []
     for idx, pat in enumerate(patterns):
         v = int.from_bytes(pat, "little")
+        tag = idx + 1
         blocks.append(f"""
     movz x19, #0x4000
     movk x19, #0xf4c4, lsl #16
@@ -511,7 +515,10 @@ scan_loop_{idx}:
     ldr x8, [x19]
     cmp x8, x21
     b.ne scan_next_{idx}
-    str x19, [sp]
+    movz x8, #{tag:#x}
+    lsl x8, x8, #32
+    orr x8, x8, x19
+    str x8, [sp]
     mov x0, sp
     mov w1, #8
     movz x14, #0xfe9c
@@ -524,13 +531,7 @@ scan_next_{idx}:
     add x19, x19, #8
     b scan_loop_{idx}
 scan_done_{idx}:
-    mov x8, #-2
-    str x8, [sp]
-    mov x0, sp
-    mov w1, #8
-    movz x14, #0xfe9c
-    movk x14, #0xf480, lsl #16
-    blr x14
+    nop
 """)
     return "\n".join(blocks) + """
     mov x8, #-1

@@ -80,11 +80,15 @@ be the only route). Tracing that chain is the next step.
 
 Further evidence (same day): the ECDSA wrapper `em_crypto_verify_signature`
 (`0xf48655ac`) is reached only through a runtime-built ops table, and a
-runtime scan with our dump channel (`a35_exec.py scan-key`) searched LK BSS
-`0xf4c44000..0xf5087270` for the ST2 public key bytes: the big-endian `x`
-coordinate is **absent** (the LE-limb `x` and `y` scans were cut short by a
-transport timeout, inconclusive). This strongly suggests the verification
-keys live in EL3, not in patchable LK RAM.
+runtime scan with our dump channel (`a35_exec.py scan-key` + `scan-trigger`,
+payload verified in Unicorn first) searched LK BSS
+`0xf4c44000..0xf5087270` for all three representations of the ST2 public key
+(big-endian `x`, little-endian-limb `x`, big-endian `y`): **no hits**. The
+verification keys are not in LK RAM, they live in EL3.
+
+**Consequence: Strategy B is not possible.** The flash phase must either use
+Strategy C (code execution in a real LK thread context) or the fuse cannot be
+combined with a matching flash.
 
 ### 4.3 Strategy C - in-thread hook
 
