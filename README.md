@@ -22,7 +22,7 @@ ever attempted from this work.
 
 ---
 
-## Device / firmware
+Device / firmware
 
 | Item | Value |
 |---|---|
@@ -32,6 +32,12 @@ ever attempted from this work.
 | `sboot.bin` sha256 | `5a84f29aff7b03dfcc46793417c0d107aa71656d6e119fe482a2ea09aa02fe3c` |
 | LK slice / base / end | `0xf1000` / `0xf4800000` / `0xf6000000` |
 | BSS (this build) | `0xf4c44000 .. 0xf5087270` |
+
+The installed bootloader partition (`epbl`, pulled from the device with root,
+2026-12-23) matches the analysed `sboot.bin` byte-for-byte in the LK slice;
+the only differences are in the pre-LK bl2/pad area (`0x97000..0xa0ff9`, data
+on the device, zeros in the shipped tar). `ro.boot.bootloader` reports
+`A356EXXUBEZJ2` and verified boot is green.
 
 ## What has been established
 
