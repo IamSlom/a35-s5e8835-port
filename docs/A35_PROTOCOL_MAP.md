@@ -218,6 +218,24 @@ Resolved pointers: `0xf4f00670 -> 0xf493c134` (the worker callback),
 `0xf4f00688 -> 0xf4864c94`, `0xf4f00690 -> 0xf4864b4c`,
 `0xf4f00698 -> 0xf52901c0`.
 
+Second capture (`0x40` bytes at `0xf4f00780`):
+
+```
+0xf4f00780: 3c 4d 86 f4 00 00 00 00  dc 4d 86 f4 00 00 00 00
+0xf4f00790: a8 4c 86 f4 00 00 00 00  5c 4b 86 f4 00 00 00 00
+0xf4f007a0: 70 21 49 f5 00 00 00 00  70 23 49 f5 00 00 00 00
+0xf4f007b0: 60 a9 08 f5 00 00 00 00  60 ab 08 f5 00 00 00 00
+```
+
+Characterisation of the callbacks:
+
+- `0xf493c134`: a real secure firmware-update handler (state at
+  `0xf4f03290`, issues `SMC 0xC4000003` through `0xf48181d4`).
+- `0xf4864ca8` (`blr x9` target): a trivial getter -
+  `if (x0) return *(x0 + 0x20)`.
+
+So the v3 callback table is job bookkeeping, not a rich hijack surface.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
