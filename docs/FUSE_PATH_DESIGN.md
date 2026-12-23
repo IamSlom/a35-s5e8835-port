@@ -69,6 +69,15 @@ Unknowns: where exactly the verification key lives in RAM (findable with the
 memory-dump channel), whether LK re-reads it per image, and whether the
 patched key survives the flash processing.
 
+Evidence gathered 2026-12-23 that puts this strategy at risk: LK's
+`[CM] set publick_key` function (`0xf4818b88`) hands the ST1 public keys to
+EL3 with `SMC(0xC200101D, x1=3, x2=key, x3=len)` - it does not keep them in
+RAM. The LK-side verification chain is `GetSignerInfo` / `GetSignerSig`
+(`0xf488affc`, `0xf488b108`, `0xf488b120` in the secure-boot decision function
+`0xf488a9d0`). If ST2 verification ultimately uses the EL3-held keys,
+patching an in-RAM key is impossible and Strategy B fails (Strategy C would
+be the only route). Tracing that chain is the next step.
+
 ### 4.3 Strategy C - in-thread hook
 
 Hijack a callback that runs in a worker thread, then do block I/O there.
