@@ -264,9 +264,17 @@ So the v3 callback table is job bookkeeping, not a rich hijack surface.
 | block API shift | 9 (512-byte sectors; PIT blocks are `1<<12`) |
 | `memcpy` | `0xf485c0e8` |
 | param image base / size | `0xf4c7d6b4` / `0x23300` |
+| param save offset (flash) | `0x700000` (read from the device's PARAM partition) |
 | param save offset pointer | `0xf4c7d6a0` |
 | param save function | `0xf485eb14` |
 | param items base / item 4 | `0xf4c7d8b4` / `0xf4c7d8c4` |
+
+PARAM ground truth (pulled from the device via Android root, 2026-12-23):
+header magic `0xcafe0003` at partition offset `0x700000`, size `0x100`,
+`item[2] = 0x4f4c` (matches the LK init store at `+0x208`),
+`item[4] = 0` (download status; non-zero in the `UL_KEYS` state),
+`item[6] = "MID"`, `item[13] = "XSG"`.
+A full known-good backup is kept locally as `work/param.bin` (not committed).
 | reset stub | `0xf48023fc` |
 | `INFORM3` / `reboot_in_bl` | `0x1186080c` / `0x11863c00` |
 
