@@ -2,6 +2,12 @@
 
 Goal: clear the `download failed detected: UL_KEYS` state **without wiping data**.
 
+> **Use Brokkr-flash, not Odin.** Odin does not detect this phone: its Download
+> Mode is a standard CDC interface and Odin only looks for Samsung's
+> proprietary serial interfaces. `Gabriel2392/brokkr-flash` works on this
+> device (see `WINDOWS_TRANSPORT.md`). The steps below are the same in either
+> tool - it is a normal Odin-protocol flash of the stock firmware.
+
 Files (in `a35-port/odin/`, from `SAMFW.COM_SM-A356E_KSA_A356EXXUBEZJ2_fac.zip`):
 
 | Odin slot | File |

@@ -25,7 +25,26 @@ pyserial is enough: `pip install pyserial`.
 - Installing a custom WinUSB INF with `pnputil` is blocked ("third-party INF
   does not contain digital signature information").
 
-## Driver restore (when Odin is needed again)
+## Why Odin does not detect the A35
+
+Evidence from the Samsung driver store:
+
+- `ssudbus.inf` matches `USB\VID_04E8&PID_685D` and labels it `;CDC` - the
+  Download Mode interface is standard CDC-ACM (which is why the inbox
+  `usbser` driver speaks the LOKE protocol fine).
+- Odin's device detection is built around Samsung's proprietary serial
+  interfaces (`DiagSerd`, `DevMgrSerd`, `ObexSerd`, from `ssudserd.inf`,
+  `ssuddmgr.inf`, `ssudobex.inf`), which this firmware does not expose.
+- The Samsung modem driver (`ssudmdm.inf`) binds to the CDC modem interface
+  but fails with Windows problem code 19, on every USB port.
+
+Conclusion: the PC is not the problem - Odin has nothing to attach to.
+
+**Working flasher on this phone: `Gabriel2392/brokkr-flash`** (Odin but
+open-source, cross-platform, C++/Qt). It was used successfully to flash stock
+firmware on this A35. Use it instead of Odin for any flashing step.
+
+## Driver restore (when Odin or the Samsung stack is needed again)
 
 The Samsung driver stack is restored by:
 
