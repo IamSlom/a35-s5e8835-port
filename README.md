@@ -161,25 +161,6 @@ python a35-port\tools\fuse_client.py --port COMx --images uh.bin
 | MMU | memory management unit |
 | `UL_KEYS` | scratch partition; also the name in the "download failed" message |
 
-## FAQ
-
-**Is this a root/unlock exploit?** Not by itself. It runs our code in the
-bootloader. Accepting custom firmware requires the KEY2 fuse.
-
-**Does it wipe data?** No. Recovery flashes with `HOME_CSC` keep data; only the
-plain `CSC` wipes.
-
-**Can I flash the re-signed BL/AP?** No. They only boot after a KEY2 fuse. On an
-unfused phone they brick it.
-
-**Why does it say `download failed detected: UL_KEYS`?** A download session was
-interrupted (e.g. by an exploit reset). A stock flash clears it.
-
-**Is my phone at risk?** Nothing in this project fuses. The worst observed
-outcome is a hung session that needs a power cycle.
-
-**Which patch level is vulnerable?** Before the November 2026 SMR.
-
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
