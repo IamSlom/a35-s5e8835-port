@@ -82,6 +82,8 @@ All steps in one Download Mode session.
 
 ### Phase 0 - host preflight (no writes)
 
+Implemented as `tools/preflight.py` (all checks pass on the A35 BL).
+
 - [ ] Live PIT read; compare model/partition geometry against the expected
       PIT (issue #30 gate).
 - [ ] `BL_RESIGNED.tar.md5` verified offline against the operator's keys
