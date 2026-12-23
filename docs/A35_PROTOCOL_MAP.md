@@ -182,6 +182,15 @@ Full block-I/O path analysis:
 - Conclusion: no positive data signal was obtained. Proving block I/O needs a
   real LK thread context, not a hijacked reply.
 
+Next lead (not yet pursued): the v3 worker calls two indirect callbacks,
+`blr x8` at `0xf48c0b04` (global `0xf4f00670`, argument `0xf48c061c`) and
+`blr x9` at `0xf48c11c0` (global `0xf4f00790`, argument `[0xf4f007a8]`). Both
+globals have no static writer (runtime-initialised through a computed base,
+like M35's hook 4), so their values and call conditions cannot be established
+from the image alone. Hijacking one would give code execution inside the
+worker thread, where block I/O is native - that is the right place for a
+future flash phase.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |
