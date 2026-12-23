@@ -489,6 +489,62 @@ spin:
 """ + CLEAN_RANGE + CRC32
 
 
+def scan_keys(patterns):
+    """Scan LK BSS for several 8-byte patterns; TX hits, 0xfffffffffffffffe
+    after each pattern, 0xffffffffffffffff at the end."""
+    blocks = []
+    for idx, pat in enumerate(patterns):
+        v = int.from_bytes(pat, "little")
+        blocks.append(f"""
+    movz x19, #0x4000
+    movk x19, #0xf4c4, lsl #16
+    movz x20, #0x7270
+    movk x20, #0xf508, lsl #16
+    movz x21, #{v & 0xFFFF:#x}
+    movk x21, #{(v >> 16) & 0xFFFF:#x}, lsl #16
+    movk x21, #{(v >> 32) & 0xFFFF:#x}, lsl #32
+    movk x21, #{(v >> 48) & 0xFFFF:#x}, lsl #48
+    mov w22, #0
+scan_loop_{idx}:
+    cmp x19, x20
+    b.hs scan_done_{idx}
+    ldr x8, [x19]
+    cmp x8, x21
+    b.ne scan_next_{idx}
+    str x19, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+    add w22, w22, #1
+    cmp w22, #0x10
+    b.hs scan_done_{idx}
+scan_next_{idx}:
+    add x19, x19, #8
+    b scan_loop_{idx}
+scan_done_{idx}:
+    mov x8, #-2
+    str x8, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+""")
+    return "\n".join(blocks) + """
+    mov x8, #-1
+    str x8, [sp]
+    mov x0, sp
+    mov w1, #8
+    movz x14, #0xfe9c
+    movk x14, #0xf480, lsl #16
+    blr x14
+spin:
+    b spin
+"""
+
+
 if __name__ == "__main__":
     for name in ("MARKER", "PROOF", "PARAM_DUMP", "PARAM_DUMP8", "FUSE_DEMO",
                  "OTP_SCAN", "BLK_WRITE", "BLK_READ", "OTP_STATE"):

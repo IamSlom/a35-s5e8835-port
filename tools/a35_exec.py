@@ -908,6 +908,44 @@ def action_otp_state(port, trace=False, resume=False):
     return 1
 
 
+def action_scan_key(port, trace=False):
+    """Scan LK BSS at runtime for the ST2 public key bytes and report hits."""
+    fld_path = Path(__file__).resolve().parent.parent / "firmware" / "bl_zj2" / "fld.bin"
+    fld = fld_path.read_bytes()
+    size = struct.unpack_from("<I", fld, 0)[0] * 512
+    foot = size - 2360
+    ree_x = fld[foot + 624 + 20:foot + 624 + 68]
+    ree_y = fld[foot + 624 + 88:foot + 624 + 136]
+    patterns = [ree_x[:8], ree_x[::-1][:8], ree_y[:8]]
+    labels = ["x BE", "x LE-limbs", "y BE"]
+    print("[scan] patterns: " + ", ".join(
+        f"{label}={pat.hex()}" for label, pat in zip(labels, patterns)), flush=True)
+
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.scan_keys(patterns))
+    session.boot_payload(code)
+    print("[scan] collecting", flush=True)
+    index = 0
+    for _ in range(60):
+        try:
+            frame = session.d.inp(8, timeout=6000)
+        except Exception as exc:
+            print(f"[scan] stopped: {type(exc).__name__}")
+            break
+        value = struct.unpack("<Q", frame)[0]
+        if value == 0xFFFFFFFFFFFFFFFF:
+            print("[scan] end marker")
+            break
+        if value == 0xFFFFFFFFFFFFFFFE:
+            index += 1
+            print(f"[scan] {labels[index] if index < len(labels) else index}: "
+                  f"done")
+            continue
+        print(f"[scan] hit {labels[index]}: {value:#x}", flush=True)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -938,6 +976,7 @@ def main():
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
     otp_state.add_argument("--resume", action="store_true")
+    sub.add_parser("scan-key")
     read = sub.add_parser("read")
     read.add_argument("addr", type=lambda v: int(v, 0))
     read.add_argument("length", type=lambda v: int(v, 0))
@@ -981,6 +1020,8 @@ def main():
             return action_patch_registration(args.port, args.trace)
         if args.cmd == "otp-state":
             return action_otp_state(args.port, args.trace, args.resume)
+        if args.cmd == "scan-key":
+            return action_scan_key(args.port, args.trace)
         if args.cmd == "marker":
             return action_marker(args.port, args.trace)
         return action_read(args.port, args.addr, args.length, args.compare,
