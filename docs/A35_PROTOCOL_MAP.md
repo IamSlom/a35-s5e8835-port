@@ -334,3 +334,15 @@ itself was correct at the SMC (`x0=0xC2001014, x1=0x100, x2=&otp_data`,
 `key_len=0x20`, CRC matches), so the crash came from EL3's handling of the
 selector with a non-matching key. Do not retry OTP selectors with synthetic
 key material.
+
+The program/check path is part of LK's secure-boot decision function
+`0xf488a9d0` (strings: `Fuse_OTPs`, `make_security_decisions`, `GetSignerInfo`,
+`CheckSystemRP`, `warranty violation/okay`, `SVB1.0`, all boot partition names).
+
+Open question that decides the whole fuse premise: whether the ROM secure boot
+key slot is already programmed on retail units. A retail phone verifies
+Samsung firmware, which suggests the key is present - in which case a KEY2
+reprogram is impossible and the upstream fuse only applies to devices where
+that slot is blank. This cannot be answered safely with the SMC check (it
+crashes with synthetic keys) and would need either the real key material
+(not an option) or a sacrificial device.
