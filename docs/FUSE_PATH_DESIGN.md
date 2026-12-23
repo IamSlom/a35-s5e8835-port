@@ -78,6 +78,14 @@ RAM. The LK-side verification chain is `GetSignerInfo` / `GetSignerSig`
 patching an in-RAM key is impossible and Strategy B fails (Strategy C would
 be the only route). Tracing that chain is the next step.
 
+Further evidence (same day): the ECDSA wrapper `em_crypto_verify_signature`
+(`0xf48655ac`) is reached only through a runtime-built ops table, and a
+runtime scan with our dump channel (`a35_exec.py scan-key`) searched LK BSS
+`0xf4c44000..0xf5087270` for the ST2 public key bytes: the big-endian `x`
+coordinate is **absent** (the LE-limb `x` and `y` scans were cut short by a
+transport timeout, inconclusive). This strongly suggests the verification
+keys live in EL3, not in patchable LK RAM.
+
 ### 4.3 Strategy C - in-thread hook
 
 Hijack a callback that runs in a worker thread, then do block I/O there.
