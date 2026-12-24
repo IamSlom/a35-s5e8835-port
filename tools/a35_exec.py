@@ -114,14 +114,22 @@ class SerialDev:
         import serial
         self.port = serial.Serial(port, baudrate=115200, timeout=15,
                                   write_timeout=15)
+        self._timeout = 15
+        self._write_timeout = 15
 
     def out(self, data, timeout=15000):
-        self.port.write_timeout = timeout / 1000
+        t = timeout / 1000
+        if t != self._write_timeout:
+            self.port.write_timeout = t
+            self._write_timeout = t
         self.port.write(data)
         self.port.flush()
 
     def inp(self, size, timeout=15000):
-        self.port.timeout = timeout / 1000
+        t = timeout / 1000
+        if t != self._timeout:
+            self.port.timeout = t
+            self._timeout = t
         data = self.port.read(size)
         if len(data) != size:
             raise RuntimeError(f"short read {len(data)}/{size}")
@@ -912,6 +920,7 @@ def _stage_and_stream(session, payload, nframes, tag="[s2]", extra=()):
         frames.append(reply)
 
     attempts = 0
+    read_errors = 0
     triggered = bool(frames)
     while len(frames) < nframes:
         if not triggered:
@@ -927,6 +936,12 @@ def _stage_and_stream(session, payload, nframes, tag="[s2]", extra=()):
         try:
             frame = session.d.inp(8, timeout=3000 if not frames else 20000)
         except Exception as exc:
+            if "Cannot configure port" in str(exc) and read_errors < 3:
+                read_errors += 1
+                print(f"{tag} transient COM reconfigure error, retrying read",
+                      flush=True)
+                time.sleep(0.3)
+                continue
             print(f"{tag} read stopped after {len(frames)} frames "
                   f"({attempts} trigger attempts): "
                   f"{type(exc).__name__}: {exc}", flush=True)
