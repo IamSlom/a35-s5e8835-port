@@ -48,6 +48,209 @@ the only differences are in the pre-LK bl2/pad area (`0x97000..0xa0ff9`, data
 on the device, zeros in the shipped tar). Live LK version was confirmed as
 `A356EXXUBEZJ2` via `flash_images.py --preflight`.
 
+## Fuse + flash runbook and signing tool (how to start, requirements, outputs)
+
+`tools/flash_images.py --flash` is the only A35-valid fuse+flash entry point. In
+one Download-Mode session, with no reboot in between, it runs
+`SMC 0xc2001014 sel=0x1` (program KEY2 with the 160-byte `otp_data`) ->
+`sel=0x2` (enable use-key) -> MMU-on `stage2_flash_engine` writing the 12
+re-signed BL images. A non-zero `0x1`/`0x2` status halts the payload before any
+flash. The legacy `fuse_client.py --armed`, `fuse_payload.py` and upstream
+`flash_and_fuse.py` use the M35 selectors (`0x16`/`0x17`), MMU-off UFS I/O and a
+192-byte struct - **not valid on A35** (`docs/A35_KEY2_ABI.md`).
+
+> **Sacrificial device only.** The fuse is one-way and no recovery path (EUB /
+> test points) is documented for the A35. A failure after the fuse leaves a
+> phone with no boot, no USB and no Download Mode. Running this on the working
+> phone is not a supported use.
+
+### 1. Requirements
+
+| Requirement | What you need |
+|---|---|
+| Device | Galaxy A35 5G (SM-A356B / SM-A356E / SM-A356U) on `A356EXXUBEZJ2`, **expendable**, with accepted total loss |
+| Firmware inputs | stock BL package (`work/BL_stock.tar.md5`, build `A356EXXUBEZJ2`) and matching PIT (`firmware/csc/A35X_EUR_OPEN.pit`) |
+| Upstream checkout | `SVE-2026-3546-master/` next to `a35-port/`, with the `s5e8835` profile (`signer/layout.py` + `s5e8835.json`) |
+| Host Python | 3.12 with `capstone`, `keystone-engine`, `cryptography`, `lz4`, `pyserial`, `pyusb`, `pytest` |
+| USB transport | phone in Download Mode (`04e8:685d`) as USB Serial Device `COMx`, 115200 8N1 (`docs/WINDOWS_TRANSPORT.md`); `brokkr-flash` for stock restore |
+| Key set | fresh local keys in a private directory (step 2); never commit |
+| Optional | Rust 1.100 + GNU toolchain/MinGW-w64 to build `android-resigner` for AP/CP/CSC packages (not needed for the BL-only fuse path) |
+
+Commands below are run from the parent directory that contains both checkouts.
+Substitute your `COMx`, key directory and re-signed BL path.
+
+### 2. Generate the crypto key set
+
+```powershell
+python a35-port\tools\keygen.py a35-port\keys-local
+# key set written to ...\a35-port\keys-local (keep it private)
+```
+
+Outputs (all local; no key bytes are printed to the console):
+
+| File | Size | Format | Role |
+|---|---|---|---|
+| `hmac.bin` | 32 B | raw | **KEY2** HMAC secret - goes into `otp_data`; never leaves the host |
+| `4/st1.pem` | 306 B | EC P-384 PKCS#8 PEM | ST1 signer; first 136 bytes of its public blob are HMAC'd with KEY2 |
+| `4/st2r.pem` | 306 B | EC P-384 PKCS#8 PEM | REE ST2 record signer |
+| `4/st2t.pem` | 306 B | EC P-384 PKCS#8 PEM | TEE ST2 record signer |
+| `avb.pem` | 3272 B | RSA-4096 PKCS#8 PEM | AVB image signer |
+| `avb.pubkey` | 1032 B | AVB public key blob | embedded AVB verification key |
+
+What gets fused is derived from `hmac.bin` (`fuse_client.otp_data`) - the
+160-byte (`0xa0`) `otp_data` struct:
+
+```
++0x00  key[32]       32-byte KEY2 (= hmac.bin)
++0x20  zero[96]      cleared padding
++0x80  u32 key_len   0x20
++0x84  u32 crc32     CRC32(key[0:32]), IEEE 0xedb88320 (test keys: 0x341c8313)
++0x88  zero[24]      cleared padding
+```
+
+And the HMAC triangle checked against `fld.bin`:
+
+```
+HMAC-SHA512(KEY2, st1_pub_blob[:136])[:32] == fld.bin[footer + 1812 : footer + 1844]
+```
+
+PKCS#8 files are written unencrypted (`NoEncryption`); keep the directory out
+of git and ideally offline. `keys-test/` is the repository's ignored local
+test set used by the emulation tests.
+
+### 3. Sign the BL image set (re-signing tool)
+
+```powershell
+python SVE-2026-3546-master\sign_bl.py --soc s5e8835 --keys a35-port\keys-local `
+    a35-port\work\BL_stock.tar.md5 a35-port\firmware\csc\A35X_EUR_OPEN.pit
+# D2: absent
+# s5e8835: ...\work\BL_stock_RESIGNED.tar.md5
+# ...\firmware\csc\A35X_EUR_OPEN_RESIGNED.pit
+```
+
+Outputs (written next to the inputs):
+
+- `<BL stem>_RESIGNED.tar.md5` - every BL image re-signed with the new key set
+  (`sboot.bin`, `fld.bin`, `vbmeta.img`, ...; `fld.bin`'s ST1 footer gets the
+  KEY2 HMAC of the new ST1 public key);
+- `<PIT stem>_RESIGNED.pit` - PIT countersigned with the new REE ST2 key.
+
+Validate with the signer (expects `"ok": true`):
+
+```powershell
+python SVE-2026-3546-master\signer\signer.py check a35-port\work\BL_stock_RESIGNED.tar.md5 --soc s5e8835
+```
+
+Optional full-firmware signing (AP/CP/CSC; not needed for the BL fuse path):
+
+```
+android-resigner.exe --soc s5e8835 <AP> <CP> <CSC> --bl <BL_RESIGNED.tar.md5>
+```
+
+(`SVE-2026-3546-master/android-resigner`, see `docs/A35_SIGNING_PORT.md`).
+
+### 4. Offline checks before touching hardware
+
+```powershell
+python a35-port\tools\flash_image_plan.py --keys a35-port\keys-local `
+    --bl a35-port\work\BL_stock_RESIGNED.tar.md5 --pit a35-port\firmware\csc\A35X_EUR_OPEN.pit `
+    --out-bundle a35-port\work\flash_bundle.bin --out-ops a35-port\work\flash_ops.bin
+```
+
+Example output (`keys-test`):
+
+```
+PASS  signatures               version A356EXXUBEZJ2
+PASS  HMAC triangle
+PASS  otp_data                 crc 0x341c8313
+PASS  bundle size              0x24f2358 / 0x4000000 bytes
+PASS  bundle FNV               0xcda02db9
+  OK  dtp.bin          src=0xc5300000 sector=0x3dc00 count=0x200000 dev(lun)=0
+  ... 12 images, all OK ...
+PASS  op table geometry        12 entries, 0x1a0 bytes
+plan sha256 bundle=71f6bdf1a8daf9ad ops=f7e652cc9b623fd8
+PLAN OK - offline only, nothing flashed or armed
+```
+
+Then the virtual A35 session (no hardware, no USB):
+
+```powershell
+python a35-port\tools\emu_a35_session.py                     # PASS - full chain
+python a35-port\tools\emu_a35_session.py --fault bad_crc     # PASS - rejected, no fuse, no writes
+python a35-port\tools\emu_a35_session.py --fault write_err   # PASS - S2ABORT!, fail-closed
+python a35-port\tools\emu_bl0_verify.py                      # PASS - BL0 dry run
+```
+
+### 5. Live read-only preflight (safe, no writes)
+
+Phone in Download Mode with the USB Serial Device driver:
+
+```powershell
+python a35-port\tools\flash_images.py --preflight --port COMx `
+    --keys a35-port\keys-local `
+    --bl a35-port\work\BL_stock_RESIGNED.tar.md5 `
+    --pit a35-port\firmware\csc\A35X_EUR_OPEN.pit
+```
+
+Fail-closed gates (first FAIL aborts): live LK version `A356EXXUBEZJ2`, OTP
+read baseline `x0=0/0/0`, live PIT (49 partitions) matching the local PIT by
+name/start/blocks/lun, signatures, HMAC triangle, `otp_data`, bundle size and
+12-image op-table geometry. Success ends with
+`PREFLIGHT OK - fail-closed gates pass, nothing written`; the phone then spins
+(`b spin`), so reboot into Download Mode before the next run.
+
+Reversible RAM staging check: `--stage-verify` (add `--resume` if the handshake
+for this boot was already done) stages the 38.7 MiB bundle + op table and
+expects `5/5` frames `S2STGOK!` with bundle/op FNV32 matching the plan. No
+`blk_bwrite`, OTP write or flash; ends spinning.
+
+### 6. The irreversible fuse + flash (one shot)
+
+Only on the sacrificial phone, from a fresh Download Mode boot:
+
+```powershell
+python a35-port\tools\flash_images.py --flash --irreversible --confirm FUSE-A35 `
+    --port COMx --keys a35-port\keys-local `
+    --bl a35-port\work\BL_stock_RESIGNED.tar.md5 `
+    --pit a35-port\firmware\csc\A35X_EUR_OPEN.pit
+```
+
+Opt-in is enforced by the tool: missing `--irreversible`, `--confirm FUSE-A35`
+or `--port` prints `opt-in required for --flash: ...` (exit 2) before any USB
+traffic. With all three set it:
+
+1. builds the same fail-closed plan as steps 4-5 (live PIT compared);
+2. stages payload + bundle (`0x24f2358` B) + 416 B op table + `otp_data` +
+   context and arms the TX trampoline;
+3. runs `0x1` program KEY2 with `otp_data`, streams the status, halts on
+   non-zero; then `0x2` enable use-key, streams the status, halts on non-zero;
+4. re-enables the MMU into `stage2_flash_engine` and flashes the 12 images with
+   read-back verification of every write.
+
+Expected success output:
+
+```
+[fuse] staging A35 fuse+flash payload, 0x24f2358 B bundle, 12 ops, 40 frames
+[fuse] arm 0xf4c48fa8 <- 0xf493c8e0
+[fuse] arm reply ...
+[fuse] smc_0x1=0x0 smc_0x2=0x0 frames=40/40
+[fuse] PASS - A35 KEY2 fuse + flash completed (40/40 frames)
+```
+
+The 40 frames are: `0x1` status, `0x2` status, `S2FLASH!`, then 3 per image
+(`write_status`, `read_status`, `mismatch`, all `0` -> 36 frames), then
+`12 | (total_mismatch << 32)`. On the first non-zero status or mismatch the
+engine streams `S2ABORT!` + `(op_index << 32) | reason` (reasons 1-6) and spins;
+it never continues past a failed operation.
+
+**After a PASS:** the phone spins (no COM replies). Reboot it to Download Mode;
+if the fuse+flash took, it now runs your re-signed BL under your KEY2. If it
+does not boot and Download Mode is gone, the device is bricked - the one-way
+risk in `docs/KEY2_STATUS.md`.
+
+**After a mid-sequence failure** (fuse accepted, flash aborted): also bricked,
+no recovery known.
+
 ## What has been established (hardware PASS)
 
 | Area | Result | Evidence / command |
