@@ -14,6 +14,7 @@
 | [A35_OTP_READ_FINGERPRINT.md](A35_OTP_READ_FINGERPRINT.md) | Static classification of 18 zero-argument read selectors + safe read-only OTP fingerprint tooling (`otp-fingerprint`) |
 | [A35_KEY2_ABI.md](A35_KEY2_ABI.md) | **Authoritative A35 KEY2 ABI from LK's `[OTP]` strings**: selectors `0x1`/`0x2`/`0x100`/`0x101`, 0xa0-byte struct; M35's `0x16`/`0x17` disproved |
 | [A35_BL0_DRYRUN.md](A35_BL0_DRYRUN.md) | Offline BL0-acceptance dry run: structural diff + CodeSigner v5 + ARM64 Unicorn KEY2 HMAC check on re-signed `fld.bin` (PASS) |
+| [A35_VIRTUAL_SESSION.md](A35_VIRTUAL_SESSION.md) | Integrated virtual A35 Download-Mode session on Unicorn: real LK chain + A35 KEY2 ABI + 12-image UFS flash + BL0 HMAC check |
 | [A35_STRATEGY_C_SMP.md](A35_STRATEGY_C_SMP.md) | **Main execution doc:** LK MMU map, PXN cave failure, text stage-2 route, verified block read/write/flash engine, live preflight + full-image staging, text-resident SMP wrapper, Unicorn tests |
 | [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, hardware results, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
 | [FUSE_PATH_DESIGN.md](FUSE_PATH_DESIGN.md) | Fuse-path design: OTP ABI evidence, Strategy C (now hardware-proven), phased sequence with gates, open questions, go/no-go |

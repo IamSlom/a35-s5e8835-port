@@ -26,7 +26,7 @@ MMU-on `blk_bread`/`blk_bwrite`, verified scratch flash engine, text-resident
 SMP worker wrapper, live fail-closed identity/PIT preflight, read-only OTP
 fingerprint, A35 KEY2 ABI discovery, and staging + in-RAM FNV32 verification
 of the complete 38.7 MiB re-signed BL bundle and 416 B op table are **all
-proven on hardware**. 18/18 Unicorn self-tests PASS, including a full 12-image
+proven on hardware**. 19/19 Unicorn self-tests PASS, including a full 12-image
 flash emulation and A35 single-session `0x1`→`0x2`→MMU-on fuse+flash ordering.
 
 ---
