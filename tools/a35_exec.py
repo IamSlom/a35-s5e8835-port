@@ -875,8 +875,8 @@ def action_smp_hook(port, trace=False, resume=False):
     return 1
 
 
-def _stage_and_stream(session, payload, nframes, tag="[s2]"):
-    """Stage `payload`, arm the TX trampoline, poll until its frames arrive.
+def _stage_and_stream(session, payload, nframes, tag="[s2]", extra=()):
+    """Stage `payload` plus optional `(addr, data)` blobs, arm, poll frames.
 
     The arming cursor-walk write is applied asynchronously by the download
     worker: keep sending pkt(102,0) every 0.5 s (max 40) until the normal
@@ -889,10 +889,12 @@ def _stage_and_stream(session, payload, nframes, tag="[s2]"):
     stack = struct.pack("<QQ", 0, OUT_BASE) + bytes(0x10)
     session.enter_compressed()
     cursor = 0
-    for addr, data in ((OUT_BASE, payload),
-                       (CTX_ADDR, ctx),
-                       (STACK_ADDR, stack),
-                       (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])):
+    blobs = [(OUT_BASE, payload), *extra,
+             (CTX_ADDR, ctx),
+             (STACK_ADDR, stack),
+             (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])]
+    blobs.sort(key=lambda item: item[0])
+    for addr, data in blobs:
         cursor = session.write_mem(cursor, addr, data)
     session.reset_cursor()
     print(f"{tag} arm {TX_TRAMPOLINE:#x} <- {CONTEXT_RESTORE:#x}", flush=True)
@@ -1050,6 +1052,78 @@ def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest",
           and restored == original[:8])
     print(f"[s2w] {'PASS - MMU-on block write proven and restored' if ok else 'FAIL'}"
           , flush=True)
+    return 0 if ok else 1
+
+
+def action_text_flash_test(port, trace=False, part_name=b"fmp_selftest",
+                           resume=False):
+    """MMU-on stage-2 flash engine test on a disposable PIT partition.
+
+    Builds a 7-op table for the given 1-block partition (save original,
+    four verified 0x200-byte writes, restore, read-only compare, terminator),
+    stages the pattern and op table in RAM, runs the MMU-on stage-2 flash
+    engine from LK text, and checks every status/mismatch frame.
+
+    Safe: only the disposable partition is touched, and it is restored.
+    No OTP, no fuse, never CACHE or bootloader.
+    """
+    FLAG_VERIFY, FLAG_CMP, FLAG_SAVE = 1, 2, 4
+    session = Session.__new__(Session) if resume else None
+    if resume:
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+        session.pit = b""
+        session.read_pit()
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    parts = pit_info.parse(session.pit, strict=False)
+    target = next((p for p in parts if p["name"].encode() == part_name), None)
+    if target is None or target["lun"] != 0 or target["blocks"] < 1:
+        print(f"[s2f] unsafe/missing target {part_name!r}: {target}",
+              flush=True)
+        return 1
+    sector = target["start"] * 8
+    size = target["blocks"] * 0x1000
+    if size != 0x1000 or (sector & 7):
+        print(f"[s2f] unexpected geometry for {part_name.decode()}: "
+              f"sector={sector:#x} size={size:#x}", flush=True)
+        return 1
+    ops = [(sector, size, FLAG_SAVE, payloads.FLASH_SAVE_BUF)]
+    for i in range(4):
+        ops.append((sector + i * 2, 0x200, FLAG_VERIFY,
+                    payloads.FLASH_DATA_BASE + i * 0x200))
+    ops.append((sector, size, FLAG_VERIFY, payloads.FLASH_SAVE_BUF))
+    ops.append((sector, size, FLAG_CMP, payloads.FLASH_SAVE_BUF))
+    ops.append((0, 0, 0, 0))
+    pattern = bytes((i * 37 + 11) & 0xFF for i in range(size))
+    op_blob = b"".join(struct.pack("<QIIQ8x", *o) for o in ops)
+    stage2 = payloads.stage2_flash_engine()
+    payload = payloads.text_stage_payload(stage2)
+    want = [int.from_bytes(b"S2FLASH!", "little")]
+    for _start, _count, flags, _data in ops[:-1]:
+        if flags & FLAG_SAVE:
+            want.append(0)
+        elif flags & FLAG_CMP:
+            want.extend((0, 0))
+        else:
+            want.extend((0, 0, 0))
+    want.append(len(ops) - 1)
+    print(f"[s2f] {part_name.decode()}: sector={sector:#x} size={size:#x}; "
+          f"stage2 {len(stage2)}B, {len(ops)-1} ops, {len(want)} frames",
+          flush=True)
+    frames = _stage_and_stream(session, payload, len(want), tag="[s2f]",
+                               extra=[(payloads.FLASH_DATA_BASE, pattern),
+                                      (payloads.FLASH_OP_TABLE, op_blob)])
+    for idx, (got, exp) in enumerate(zip(frames, want)):
+        print(f"[s2f] frame {idx:2}: {got:#018x} "
+              f"{'OK' if got == exp else f'WANT {exp:#018x} FAIL'}",
+              flush=True)
+    ok = frames == want
+    print(f"[s2f] {'PASS - MMU-on flash engine verified and restored' if ok else 'FAIL'}"
+          f" ({len(frames)}/{len(want)} frames)", flush=True)
     return 0 if ok else 1
 
 
@@ -1269,6 +1343,11 @@ def main():
                      help="disposable PIT partition (default fmp_selftest)")
     wtp.add_argument("--resume", action="store_true",
                      help="attach to a live LOKE session without handshake")
+    ft = sub.add_parser("text-flash-test")
+    ft.add_argument("--part", default="fmp_selftest",
+                    help="disposable 1-block PIT partition (default fmp_selftest)")
+    ft.add_argument("--resume", action="store_true",
+                    help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1328,6 +1407,9 @@ def main():
         if args.cmd == "text-write-probe":
             return action_text_write_probe(args.port, args.trace,
                                            args.part.encode(), args.resume)
+        if args.cmd == "text-flash-test":
+            return action_text_flash_test(args.port, args.trace,
+                                          args.part.encode(), args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

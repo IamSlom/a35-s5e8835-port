@@ -343,7 +343,16 @@ address.
    - `tools/emu_stage2_write.py` -> PASS (text copy, 16 frames, 5 block calls,
      pattern/filler, match=1, full 512-byte restore).
    - Stage-2 spins at the end -> reboot into Download Mode afterwards.
-3. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2 with a
+3. **Built + emulated flash engine** (`a35_exec.py text-flash-test`,
+   `payloads.stage2_flash_engine()`, `tools/emu_flash_engine.py` PASS):
+   RAM op table `<QIIQ8x` (0x20 B: start sector, count bytes, flags, data,
+   pad; count=0 terminates) at `0xc8000000`, data at `0xc6000000`,
+   verify buffer `0xc7000000`, save buffer `0xc9000000`. Flags: bit0 verify,
+   bit1 read-only compare, bit2 save-read. Stages save → four verified
+   0x200-byte writes → restore → read-only compare on `fmp_selftest` (20
+   frames); hardware run pending reboot. This is the foundation for the real
+   flash phase (same engine, different op tables / image buffers).
+4. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2 with a
    `pacibsp` prologue and `bti` landing pad) so the flash phase can also run
    in the real download worker thread if the reply-context route is not enough
    for long writes.
@@ -361,3 +370,4 @@ address.
 | `tools/emu_smp.py` | Unicorn check of the SMP wrapper (PASS) |
 | `tools/emu_stage2.py` | Unicorn check of the text writer + stage-2 block probe (PASS) |
 | `tools/emu_stage2_write.py` | Unicorn check of the text writer + stage-2 write/readback/restore probe (PASS) |
+| `tools/emu_flash_engine.py` | Unicorn check of the text writer + RAM-op-table flash engine (PASS) |

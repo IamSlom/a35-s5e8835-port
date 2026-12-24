@@ -918,6 +918,187 @@ sf_loop:
     """)
 
 
+FLASH_OP_TABLE = 0xC8000000
+FLASH_DATA_BASE = 0xC6000000
+FLASH_VERIFY_BUF = 0xC7000000
+FLASH_SAVE_BUF = 0xC9000000
+FLASH_OP_SIZE = 0x20
+
+
+def stage2_flash_engine(op_table=FLASH_OP_TABLE, verify_buf=FLASH_VERIFY_BUF,
+                        dev=0, tx_fn=0xF480FE9C, blk_bread=0xF4847BA0,
+                        blk_bwrite=0xF4847D9C):
+    """MMU-on stage-2 flash engine driven by a RAM op table.
+
+    Op table entries (0x20 bytes each, terminated by count==0):
+      +0x00 u64 start   (512-byte sector)
+      +0x08 u32 count   (BYTES; 0 = end of table)
+      +0x0c u32 flags   (bit0 verify, bit1 read-only compare, bit2 save-read)
+      +0x10 u64 data    (RAM buffer address)
+
+    Flags:
+      bit2 = save-read: blk_bread(data, start, count), invalidate data (backup)
+      bit1 = read-only compare: blk_bread(verify_buf, ...), compare with data
+      else = blk_bwrite(data, start, count); if bit0, read back into verify_buf
+             and compare byte-by-byte with data
+
+    TX frames (8 bytes each):
+      magic "S2FLASH!"
+      per op: save-read -> [status]; read-only -> [status, mismatch];
+              write -> [write_status, read_status, mismatch]
+      final: [ops_done | (total_mismatch << 32)]
+    Then spins.  All callee-saved x19..x28 preserved by subroutines.
+    """
+    return BTI_JC + asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x9', 0x214853414c463253)}
+    bl send_frame
+    {_imm64('x25', op_table)}
+    mov w26, #0
+    mov w27, #0
+op_loop:
+    ldr x19, [x25, #0x00]
+    ldr w20, [x25, #0x08]
+    ldr w21, [x25, #0x0c]
+    ldr x22, [x25, #0x10]
+    cbz w20, op_done
+    tbz w21, #2, not_save
+    // save-read: blk_bread(data, dev, start, count); invalidate data
+    mov x0, x22
+    mov w1, #{dev}
+    mov x2, x19
+    mov w3, w20
+    {_imm64('x9', blk_bread)}
+    blr x9
+    mov x9, x0
+    bl send_frame
+    mov x9, x22
+    add x10, x22, w20, uxtw
+    bl ivac_range
+    b op_next
+not_save:
+    tbz w21, #1, do_write
+    // read-only compare
+    {_imm64('x0', verify_buf)}
+    mov w1, #{dev}
+    mov x2, x19
+    mov w3, w20
+    {_imm64('x9', blk_bread)}
+    blr x9
+    mov x23, x0
+    {_imm64('x9', verify_buf)}
+    add x10, x9, w20, uxtw
+    bl ivac_range
+    {_imm64('x9', verify_buf)}
+    mov x10, x22
+    mov w11, w20
+    bl cmp_bytes
+    mov x28, x0
+    mov x9, x23
+    bl send_frame
+    mov x9, x28
+    bl send_frame
+    b op_next
+do_write:
+    mov x9, x22
+    add x10, x22, w20, uxtw
+    bl civac_range
+    mov x0, x22
+    mov w1, #{dev}
+    mov x2, x19
+    mov w3, w20
+    {_imm64('x9', blk_bwrite)}
+    blr x9
+    mov x23, x0
+    mov x24, #0
+    mov x28, #0
+    tbz w21, #0, op_report
+    {_imm64('x0', verify_buf)}
+    mov w1, #{dev}
+    mov x2, x19
+    mov w3, w20
+    {_imm64('x9', blk_bread)}
+    blr x9
+    mov x24, x0
+    {_imm64('x9', verify_buf)}
+    add x10, x9, w20, uxtw
+    bl ivac_range
+    {_imm64('x9', verify_buf)}
+    mov x10, x22
+    mov w11, w20
+    bl cmp_bytes
+    mov x28, x0
+op_report:
+    mov x9, x23
+    bl send_frame
+    mov x9, x24
+    bl send_frame
+    mov x9, x28
+    bl send_frame
+    add w27, w27, w28
+op_next:
+    add w26, w26, #1
+    add x25, x25, #{FLASH_OP_SIZE}
+    b op_loop
+op_done:
+    lsl x9, x27, #32
+    orr x9, x9, x26
+    bl send_frame
+spin:
+    b spin
+
+send_frame:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+    str x9, [x29, #0x10]
+    add x10, x29, #0x10
+    dc civac, x10
+    dsb sy
+    mov x0, x10
+    mov w1, #8
+    {_imm64('x11', tx_fn)}
+    blr x11
+    ldp x29, x30, [sp], #0x10
+    ret
+civac_range:
+    bic x11, x9, #0x3f
+    add x12, x10, #0x3f
+    bic x12, x12, #0x3f
+civ_loop:
+    dc civac, x11
+    add x11, x11, #0x40
+    cmp x11, x12
+    b.lo civ_loop
+    dsb sy
+    ret
+ivac_range:
+    bic x11, x9, #0x3f
+    add x12, x10, #0x3f
+    bic x12, x12, #0x3f
+ivac_loop:
+    dc ivac, x11
+    add x11, x11, #0x40
+    cmp x11, x12
+    b.lo ivac_loop
+    dsb sy
+    ret
+cmp_bytes:
+    mov w12, #0
+cmp_loop:
+    ldrb w13, [x9], #1
+    ldrb w14, [x10], #1
+    cmp w13, w14
+    cset w15, ne
+    add w12, w12, w15
+    subs w11, w11, #1
+    b.ne cmp_loop
+    mov w0, w12
+    ret
+    """)
+
+
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
                        blob_off=0x400):
     """MMU-off reply payload: copy `stage2` into LK text, clean caches, enable

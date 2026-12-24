@@ -120,7 +120,22 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   It uses the shared `_stage_and_stream` helper (40 x 0.5 s polling).
   Stage-2 spins at the end -> reboot into Download Mode afterwards.
 
-**3. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text
+**3. Flash engine built + emulated (item 2 of the fuse/flash checklist).**
+- `payloads.stage2_flash_engine()` (580 B) is a RAM-op-table driven MMU-on
+  flash loop in LK text: entries `<QIIQ8x` (0x20 B) = start sector (u64),
+  count bytes (u32), flags (u32), data addr (u64), pad; terminated by count=0.
+  Flags: bit0 verify, bit1 read-only compare, bit2 save-read (backup).
+  Cleans `data..data+count` lines, calls `blk_bwrite`, reads back into
+  `0xc7000000`, compares byte-by-byte, sends frames; magic `"S2FLASH!"` then
+  per-op statuses/mismatches then final `ops_done | (total_mismatch<<32)`.
+- `a35_exec.py text-flash-test [--resume] [--part NAME]` stages a 0x1000-byte
+  pattern at `0xc6000000` and a 7-op table at `0xc8000000` for `fmp_selftest`,
+  then runs save → 4 verified 0x200 B writes → restore → read-only compare;
+  expects 20 frames. `tools/emu_flash_engine.py` -> **PASS** (20/20 frames,
+  12 block calls, full restore).
+- Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
+
+**4. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text
 stage-2) for the real download worker thread if needed by the flash phase.
 
 ## Already-verified `text-blk-probe` output (for reference)
