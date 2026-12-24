@@ -48,16 +48,7 @@ the only differences are in the pre-LK bl2/pad area (`0x97000..0xa0ff9`, data
 on the device, zeros in the shipped tar). Live LK version was confirmed as
 `A356EXXUBEZJ2` via `flash_images.py --preflight`.
 
-## Fuse + flash runbook and signing tool (how to start, requirements, outputs)
 
-`tools/flash_images.py --flash` is the only A35-valid fuse+flash entry point. In
-one Download-Mode session, with no reboot in between, it runs
-`SMC 0xc2001014 sel=0x1` (program KEY2 with the 160-byte `otp_data`) ->
-`sel=0x2` (enable use-key) -> MMU-on `stage2_flash_engine` writing the 12
-re-signed BL images. A non-zero `0x1`/`0x2` status halts the payload before any
-flash. The legacy `fuse_client.py --armed`, `fuse_payload.py` and upstream
-`flash_and_fuse.py` use the M35 selectors (`0x16`/`0x17`), MMU-off UFS I/O and a
-192-byte struct - **not valid on A35** (`docs/A35_KEY2_ABI.md`).
 
 > **Sacrificial device only.** The fuse is one-way and no recovery path (EUB /
 > test points) is documented for the A35. A failure after the fuse leaves a
