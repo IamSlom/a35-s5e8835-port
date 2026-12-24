@@ -19,7 +19,7 @@ PIT_TRAILER = 0x310
 MAGIC = 0x12349876
 
 
-def parse(raw):
+def parse(raw, strict=True):
     if len(raw) < PIT_HEADER + PIT_TRAILER:
         raise SystemExit("PIT too small")
     magic, count = struct.unpack_from("<II", raw)
@@ -27,8 +27,10 @@ def parse(raw):
         raise SystemExit(f"bad PIT magic {magic:#x}")
     if count == 0 or count > 128:
         raise SystemExit(f"implausible entry count {count}")
-    if PIT_HEADER + count * PIT_ENTRY + PIT_TRAILER != len(raw):
+    if strict and PIT_HEADER + count * PIT_ENTRY + PIT_TRAILER != len(raw):
         raise SystemExit(f"size mismatch: {len(raw)} vs count {count}")
+    if PIT_HEADER + count * PIT_ENTRY > len(raw):
+        raise SystemExit("PIT entries truncated")
     out = []
     for index in range(count):
         off = PIT_HEADER + index * PIT_ENTRY

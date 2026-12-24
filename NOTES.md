@@ -86,22 +86,31 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
 loop with DAIF masked; COM5 no longer answers). A normal reboot/power-cycle
 into Odin/Download Mode gives a fresh one-shot handshake.
 
-**2. Run the block-write probe (built + emulated, NOT yet on hardware).**
+**2. Run the block-write probe (built + emulated; first hardware run diagnosed).**
 - `blk_bwrite` (`0xf4847d9c`) is a structural mirror of `blk_bread`
   (`0xf4847ba0`): `(buf, dev, start, count)` with vtable slot `+0xb0` vs
-  `+0xa8`, same device lookup `0xf4847a0c`, `start`/`count` in 512-byte
-  sectors.
+  `+0xa8`, same device lookup `0xf4847a0c`. **Units: `start` is in 512-byte
+  sectors, `count` is in BYTES** (LK callers: `0xf4823974 lsl w3,w10,#9`,
+  `0xf4850ce8`/`0xf4850b74 mov w3,#0x200` with 0x200-byte buffers).
 - `payloads.stage2_write_probe()` (880 B, embedded at `payload+0x400`,
   total writer payload 1904 B) reads the original sector, saves 512 bytes,
   writes `WRITE_PATTERN` + `0xA5` filler, reads back and compares, then
   restores the original 512 bytes and verifies the restore. 16 x 8-byte
-  frames starting with `S2WRITE!`.
+  frames starting with `S2WRITE!`. Default `count=0x200` (512 bytes).
 - Safe target: `fmp_selftest` (lun 0, PIT start 146096 blocks of 0x1000,
   blocks=1 -> sector `0x11D580`, 8 sectors available). The host action
-  derives `sector = start * 8` from the **runtime PIT** and refuses if
-  blocks < 1 or lun != 0. Never CACHE or bootloader.
+  derives `sector = start * 8` from the **runtime PIT** (parsed with
+  `pit_info.parse(..., strict=False)` because runtime PIT is 0x2000 bytes
+  with a longer trailer than the standalone PIT file) and refuses if
+  blocks < 1 or lun != 0. Never CACHE or bootloader. `--resume` attaches
+  without handshake to a live LOKE session.
 - `tools/emu_stage2_write.py` -> **PASS** (text copy, 16 frames, 5 block
   calls, pattern/filler, match=1, full 512-byte restore).
+- **First hardware run (`text-write-probe --resume`)**: all 5 block calls
+  returned status 0, original sector all zeros, restore verified, but
+  readback was `53 00 00 ...` and `match=0`: with `count=1` only 1 byte was
+  written/read (the `0x53` = 'S' first byte of `WRITE_PATTERN`). That
+  confirmed `count` is bytes, not sectors; fixed to `count=0x200`.
 - Exact command after reboot into Download Mode (COM5):
   ```powershell
   $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"

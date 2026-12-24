@@ -331,6 +331,12 @@ address.
      `WRITE_PATTERN` + `0xA5` filler with `blk_bwrite`, reads it back with
      `blk_bread`, compares, then restores the original 512 bytes and verifies.
      16 x 8-byte frames starting with `"S2WRITE!"`.
+     **Argument units:** `start` in 512-byte sectors, `count` in BYTES
+     (`0x200` = one sector); proved by LK callers
+     (`0xf4823974 lsl w3,w10,#9`, `0xf4850b74 mov w3,#0x200`).
+     First hardware run used `count=1` and wrote/read exactly 1 byte
+     (`0x53`, first byte of the pattern), all 5 statuses 0, original sector
+     all zeros, restore verified -> fixed to `count=0x200`.
    - Host derives `sector = start * 8` from the runtime PIT, refuses blocks<1
      or lun!=0; never writes CACHE or bootloader. Uses `_stage_and_stream`
      (40 x 0.5 s polling after arming).

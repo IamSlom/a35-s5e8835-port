@@ -186,6 +186,15 @@ Full block-I/O path analysis:
   are wrappers: they look up a **runtime device object** via `0xf4847a0c`,
   then call `[dev + 0xa8]` / `[dev + 0xb0]`. There is no static vtable, and
   `count == 0` returns early.
+- **Argument units (proved by LK callers + hardware): `start` is in 512-byte
+  sectors, `count` is in BYTES.** Evidence:
+  `0xf4823974 lsl w3, w10, #9` and `0xf48185fc lsl w3, w8, #9` (sectors →
+  bytes) before `blk_bread`; `0xf4850ce8` (`blk_bread`, `w3=0x200` into a
+  0x200-byte stack buffer) and `0xf4850b74` (`blk_bwrite`, `w3=0x200` with a
+  0x200-byte buffer and `w2=8`). Hardware confirmation: `text-write-probe`
+  with `count=1` wrote/read exactly **1 byte** (`0x53`, first byte of the
+  pattern), while `blk_bread(..., 0x14000, 0x200)` returned 512 bytes of
+  BOOTLOADER starting at sector `0x14000` (PIT start `10240 * 8`).
 - A second argument family exists: `dev_type` in `x4` (`5` = open `sd0`).
   Passing `x4 = 5` did not change the outcome.
 - MMU-off payload: hang (UFS ring), both read and write.

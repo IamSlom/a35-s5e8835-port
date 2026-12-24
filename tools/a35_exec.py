@@ -989,20 +989,31 @@ def action_text_blk_probe(port, trace=False):
     return 0
 
 
-def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest"):
+def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest",
+                            resume=False):
     """Text stage-2 single-sector blk_bwrite -> blk_bread -> restore probe.
 
     Target is a disposable 1-block PIT partition (default `fmp_selftest`),
     derived from the runtime PIT: sector = start_block * 8 (PIT blocks are
-    4096 bytes, block I/O uses 512-byte sectors).  The stage-2 reads the
+    4096 bytes, block I/O `start` is in 512-byte sectors and `count` is in
+    BYTES).  The stage-2 reads the
     original sector, writes a 32-byte pattern + 0xA5 filler, reads it back,
     compares, and writes the saved original back and verifies the restore.
 
     No OTP, no fuse, never writes CACHE/bootloader.
     """
-    session = Session(port, trace)
-    session.handshake()
-    parts = pit_info.parse(session.pit)
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+        session.pit = b""
+        session.read_pit()
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    parts = pit_info.parse(session.pit, strict=False)
     target = next((p for p in parts if p["name"].encode() == part_name), None)
     if target is None:
         print(f"[s2w] partition {part_name!r} not in PIT", flush=True)
@@ -1012,8 +1023,8 @@ def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest"):
         return 1
     start = target["start"] * 8
     print(f"[s2w] target {part_name.decode()}: lun={target['lun']} "
-          f"sector={start:#x} count=1 (512 B), restore enabled", flush=True)
-    stage2 = payloads.stage2_write_probe(start=start, count=1)
+          f"sector={start:#x} count=0x200 bytes (1 sector), restore enabled", flush=True)
+    stage2 = payloads.stage2_write_probe(start=start, count=0x200)
     payload = payloads.text_stage_payload(stage2)
     print(f"[s2w] stage2 {len(stage2)}B at {payloads.TEXT_STAGE2_ADDR:#x}; "
           f"writer payload {len(payload)}B", flush=True)
@@ -1256,6 +1267,8 @@ def main():
     wtp = sub.add_parser("text-write-probe")
     wtp.add_argument("--part", default="fmp_selftest",
                      help="disposable PIT partition (default fmp_selftest)")
+    wtp.add_argument("--resume", action="store_true",
+                     help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1314,7 +1327,7 @@ def main():
             return action_text_blk_probe(args.port, args.trace)
         if args.cmd == "text-write-probe":
             return action_text_write_probe(args.port, args.trace,
-                                           args.part.encode())
+                                           args.part.encode(), args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

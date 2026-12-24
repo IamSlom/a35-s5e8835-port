@@ -718,7 +718,7 @@ def _imm64(reg, value):
 
 
 def stage2_write_probe(buf=0xC5400000, buf2=0xC5410000, save=0xC5420000,
-                       buf3=0xC5430000, dev=0, start=0x11D580, count=1,
+                       buf3=0xC5430000, dev=0, start=0x11D580, count=0x200,
                        tx_fn=0xF480FE9C, blk_bread=0xF4847BA0,
                        blk_bwrite=0xF4847D9C):
     """MMU-on stage-2: blk_bwrite -> blk_bread -> compare -> restore.
@@ -726,6 +726,10 @@ def stage2_write_probe(buf=0xC5400000, buf2=0xC5410000, save=0xC5420000,
     Writes one 512-byte sector of WRITE_PATTERN (rest of the sector 0xA5) to a
     disposable partition, reads it back, compares the first 32 bytes, then
     writes back the saved original sector and reads it once to confirm restore.
+
+    `start` is in 512-byte sectors, `count` is in BYTES (verified from LK
+    callers: `0xf4823974 lsl w3,w10,#9`, `0xf4850ce8`/`0xf4850b74 mov w3,#0x200`
+    with 0x200-byte buffers).  Default count=0x200 = one sector.
 
     16 x 8-byte TX frames at sp=0xe00ffe00:
       0    "S2WRITE!"
