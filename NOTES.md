@@ -127,13 +127,17 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   Stage-2 spins at the end -> reboot into Download Mode afterwards.
 
 **3. Flash engine built + emulated (item 2 of the fuse/flash checklist).**
-- `payloads.stage2_flash_engine()` (580 B) is a RAM-op-table driven MMU-on
-  flash loop in LK text: entries `<QIIQ8x` (0x20 B) = start sector (u64),
-  count bytes (u32), flags (u32), data addr (u64), pad; terminated by count=0.
-  Flags: bit0 verify, bit1 read-only compare, bit2 save-read (backup).
-  Cleans `data..data+count` lines, calls `blk_bwrite`, reads back into
-  `0xc7000000`, compares byte-by-byte, sends frames; magic `"S2FLASH!"` then
-  per-op statuses/mismatches then final `ops_done | (total_mismatch<<32)`.
+- `payloads.stage2_flash_engine()` (584 B) is a RAM-op-table driven MMU-on
+  flash loop in LK text: entries `<QIIQII` (0x20 B) = start sector (u64),
+  count bytes (u32), flags (u32), data addr (u64), dev (u32), pad; terminated
+  by count=0. Flags: bit0 verify, bit1 read-only compare, bit2 save-read.
+  Cleans `data..data+count` lines, calls `blk_bwrite`/`blk_bread` with per-op
+  dev, reads back into `0xc7800000` (moved above the 38.7 MiB bundle at
+  `0xc5300000..0xc77f2358` after Unicorn caught an overlap), compares
+  byte-by-byte, sends frames; magic `"S2FLASH!"` then per-op statuses/
+  mismatches then final `ops_done | (total_mismatch<<32)`.
+  Unicorn caught and fixed two bugs: `w24` (dev) was reused as read status,
+  and the old verify buffer overlapped the bundle.
 - `a35_exec.py text-flash-test [--resume] [--part NAME]` stages a 0x1000-byte
   pattern at `0xc6000000` and a 7-op table at `0xc8000000` for `fmp_selftest`,
   then runs save → 4 verified 0x200 B writes → restore → read-only compare;
@@ -141,6 +145,10 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   12 block calls, full restore). **Hardware PASS (2026-12-24,
   	ext-flash-test):** 20/20 frames OK, 7 ops, all statuses/mismatches 0,
   ops_done=7, target restored; foundation for the real flash phase.
+- `tools/emu_flash_images.py`: end-to-end Unicorn emulation of the real
+  12-image re-signed BL op table + 38.7 MiB bundle with dev-aware simulated
+  storage for dev 0/1/4 (38 frames); caught the `w24` dev-reuse bug and the
+  verify-buffer/bundle overlap, both fixed.
 - Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
 
 **4. Text-resident SMP worker wrapper (item 3) built + emulated.**

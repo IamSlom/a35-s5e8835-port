@@ -921,8 +921,8 @@ sf_loop:
 
 FLASH_OP_TABLE = 0xC8000000
 FLASH_DATA_BASE = 0xC6000000
-FLASH_VERIFY_BUF = 0xC7000000
-FLASH_SAVE_BUF = 0xC9000000
+FLASH_VERIFY_BUF = 0xC7800000   # above the 0x24f2358-byte bundle at 0xc5300000
+FLASH_SAVE_BUF = 0xC8100000
 FLASH_OP_SIZE = 0x20
 
 
@@ -1016,7 +1016,6 @@ do_write:
     {_imm64('x9', blk_bwrite)}
     blr x9
     mov x23, x0
-    mov x24, #0
     mov x28, #0
     tbz w21, #0, op_report
     {_imm64('x0', verify_buf)}
@@ -1025,7 +1024,7 @@ do_write:
     mov w3, w20
     {_imm64('x9', blk_bread)}
     blr x9
-    mov x24, x0
+    mov x28, x0
     {_imm64('x9', verify_buf)}
     add x10, x9, w20, uxtw
     bl ivac_range
@@ -1033,15 +1032,15 @@ do_write:
     mov x10, x22
     mov w11, w20
     bl cmp_bytes
-    mov x28, x0
+    mov x19, x0
 op_report:
     mov x9, x23
     bl send_frame
-    mov x9, x24
-    bl send_frame
     mov x9, x28
     bl send_frame
-    add w27, w27, w28
+    mov x9, x19
+    bl send_frame
+    add w27, w27, w19
 op_next:
     add w26, w26, #1
     add x25, x25, #{FLASH_OP_SIZE}
