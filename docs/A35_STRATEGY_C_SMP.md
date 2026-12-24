@@ -1,11 +1,14 @@
 # Strategy C - in-thread execution via the v3 SMP parallel-download worker
 
-Status: **text stage-2 works on hardware (2026-12-24): MMU-on execution from
-code written into RO+X LK text padding, `blk_bread` returned status 0 and the
-real BOOTLOADER sector 0 (`firmware/sboot.bin[0:32]`, MATCH)**. Earlier: the
-hook surface is reachable, but the first `smp-hook` run faulted because the
-cave `0xf4ce2000` is NX under LK's MMU. `text-blk-probe` is the verified route.
-Everything here is reversible: only LK RAM is written. No OTP, no fuse, no flash.
+Status (2026-12-24): **all reversible stages are hardware-verified** - MMU-on
+execution from code written into RO+X LK text padding (`0xf493c980`),
+`blk_bread`/`blk_bwrite` + 512-byte readback/restore, scratch flash engine
+(20/20 frames), text-resident SMP PAC/BTI wrapper (7/7 frames), live
+fail-closed preflight, and staging + in-RAM FNV32 verification of the full
+38.7 MiB re-signed BL bundle and 416 B op table. 13/13 Unicorn self-tests PASS.
+Earlier: the first `smp-hook` run faulted because cave `0xf4ce2000` is NX.
+Everything here is reversible: only LK RAM and the disposable `fmp_selftest`
+partition were touched. No OTP write, no fuse, no signed-image flash.
 
 ## 1. Why this matters
 
@@ -351,15 +354,19 @@ address.
    - `tools/emu_stage2_write.py` -> PASS (text copy, 16 frames, 5 block calls,
      pattern/filler, match=1, full 512-byte restore).
    - Stage-2 spins at the end -> reboot into Download Mode afterwards.
-3. **Built + emulated flash engine** (`a35_exec.py text-flash-test`,
+3. **Flash engine — hardware PASS** (`a35_exec.py text-flash-test`,
    `payloads.stage2_flash_engine()`, `tools/emu_flash_engine.py` PASS):
-   RAM op table `<QIIQ8x` (0x20 B: start sector, count bytes, flags, data,
-   pad; count=0 terminates) at `0xc8000000`, data at `0xc6000000`,
-   verify buffer `0xc7000000`, save buffer `0xc9000000`. Flags: bit0 verify,
-   bit1 read-only compare, bit2 save-read. Stages save → four verified
-   0x200-byte writes → restore → read-only compare on `fmp_selftest` (20
-   frames); hardware run pending reboot. This is the foundation for the real
-   flash phase (same engine, different op tables / image buffers).
+   RAM op table `<QIIQII` (0x20 B: start sector, count bytes, flags, data,
+   dev, pad; count=0 terminates) at `0xc8000000`; verify buffer `0xc7800000`,
+   save buffer `0xc8100000`, bundle `0xc5300000..0xc77f2358` (moved above the
+   bundle after Unicorn caught an overlap). Flags: bit0 verify, bit1 read-only
+   compare, bit2 save-read; `dev` = PIT lun (0/1/4). Hardware `text-flash-test`:
+   save → four verified 0x200-byte writes → restore → read-only compare on
+   `fmp_selftest`, **20/20 frames**, all statuses/mismatches 0, target restored.
+   Fail-closed abort on first non-zero status or mismatch (`"S2ABORT!"` +
+   `[(failing_op_index << 32) | reason]`, 6 reasons; `emu_flash_errors.py` PASS).
+   Full 12-image end-to-end flash PASS in `emu_flash_images.py` (38/38 frames).
+   Real signed-image flash is refused on the working phone.
 4. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2):
    built + emulated (`tools/emu_smp_text.py` PASS).
    - `smp_text_wrapper_code()` (64 B at `0xf493c980`): `bti jc` + `pacibsp`/

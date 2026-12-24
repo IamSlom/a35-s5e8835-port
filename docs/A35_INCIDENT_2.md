@@ -58,5 +58,22 @@ preceding write failed the same way.
 
 The flash phase of a fuse payload cannot run in the MMU-off context. A real
 fuse payload needs MMU-on execution in mapped executable memory, or the
-flashing must be done by a different stage. This must be solved before any
-armed run.
+flashing must be done by a different stage.
+
+## 6. Resolution (2026-12-24)
+
+**Solved.** The hang was specific to the MMU-off reply context, not to UFS or
+block I/O in general. The MMU-off reply payload now acts only as a *loader*:
+it copies a stage-2 blob into LK's RO+X text padding (`0xf493c980`) with the
+MMU off (bypassing AP[2] RO), cleans caches, and re-enables the MMU through
+`0xf481db4c`. Stage-2 then runs MMU-on under LK's own page tables and calls
+`blk_bread`/`blk_bwrite` directly with no hang:
+
+- `text-blk-probe`: `blk_bread` status 0, `sboot.bin[0:32]` MATCH.
+- `text-write-probe`: 512-byte `blk_bwrite` + readback + restore on
+  `fmp_selftest`, all statuses 0, `match=1`.
+- `text-flash-test`: 7-op RAM-op-table engine, 20/20 frames, restored.
+
+Block API units established from LK callers + hardware: `start` in 512-byte
+sectors, `count` in **bytes**, `dev` = PIT lun. Details:
+`docs/A35_STRATEGY_C_SMP.md` and `docs/A35_PROTOCOL_MAP.md` §8.

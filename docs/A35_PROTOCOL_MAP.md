@@ -161,11 +161,10 @@ observable from the host). The phone returned to the `UL_KEYS` interrupted-
 download screen, which any interrupted session produces and a stock flash
 clears.
 
-Follow-up attempt (`mmu-dump`): chain `blk_bread` into LK's error-reply sender
-so the phone streams the read bytes back over USB. No dump arrived and the
-device hung again. **A positive proof of a successful block read is still
-missing** - the MMU-on call primitive is promising but not yet verified to
-complete the read.
+Follow-up attempt (`mmu-dump`, 2026-12-23): chain `blk_bread` into LK's
+error-reply sender so the phone streams the read bytes back over USB. No dump
+arrived and the device hung again. At that point a positive data signal was
+still missing; see the resolution immediately below.
 
 **Resolved 2026-12-24: block I/O works from our own MMU-on text code**
 (`A35_STRATEGY_C_SMP.md` section 5.1). The reply-context payload (MMU off)
@@ -179,6 +178,11 @@ the MMU through the `0xf481db4c` gadget and runs stage-2 there. Stage-2 sent
 start=0x14000` therefore selects the BOOTLOADER partition at its PIT start;
 DAIF stayed masked (no interrupts needed). The earlier `mmu-read` hang was the
 reset-stub return rebooting the phone before any data could be observed.
+Subsequently hardware-proven: 512-byte `blk_bwrite` + readback + restore
+(`text-write-probe`), the 7-op fail-closed RAM-op-table flash engine
+(`text-flash-test`, 20/20 frames), `dev == PIT lun` for 0/1/4
+(`text-dev-probe`), and full 38.7 MiB bundle + op-table staging with RAM
+FNV32 verification (`flash_images.py --stage-verify`).
 
 Full block-I/O path analysis:
 

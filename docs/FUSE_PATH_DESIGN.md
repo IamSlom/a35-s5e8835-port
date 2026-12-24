@@ -95,19 +95,21 @@ combined with a matching flash.
 Hijack a callback that runs in a real LK thread with the MMU on, then do block
 I/O there.
 
-**2026-12-24: the hook surface was found.** The v3 SMP parallel-download worker
-is set up during ordinary download sessions and its dispatch pointers sit in
-writable BSS at `0xf4f00670..0xf4f00698` (plain, unsigned). Worker loop calls
-them at `0xf48c0b04`, `0xf48c0740`, `0xf48c0750`, `0xf48c0808`. The plan:
-overwrite `[0xf4f00690]` (the getter `0xf4864b4c`) with a wrapper at
-`0xf4ce2000`, trigger a download transfer, and prove execution with a marker.
-Wrapper and `smp-hook` action are built and emulated; first hardware run
-(2026-12-24) completed the trigger transfer and then reset the phone: the cave
-`0xf4ce2000` is **NX** under LK's MMU (only text `0xf4800000..0xf4944c28` is
-EL1-executable, and it is RO). Next step is getting the wrapper into
-executable memory (text or PTE PXN clear). Details: `A35_STRATEGY_C_SMP.md`.
+**2026-12-24: Strategy C is hardware-proven.** The v3 SMP parallel-download
+worker dispatch pointers sit in writable BSS at `0xf4f00670..0xf4f00698` and
+are called at `0xf48c0b04`, `0xf48c0740`, `0xf48c0750`, `0xf48c0808`. The
+first hook at `[0xf4f00690]` pointed at the BSS cave `0xf4ce2000` and faulted
+(PXN under LK's MMU). The working route is now **text stage-2**: the MMU-off
+reply payload copies code into RO+X text padding `0xf493c980`, re-enables the
+MMU through `0xf481db4c`, and runs MMU-on with LK's page tables. That route
+has hardware-proven `blk_bread`/`blk_bwrite`, a fail-closed RAM-op-table flash
+engine, and the text-resident PAC/BTI SMP getter (`smp-text-hook`, 7/7 frames,
+marker `0x1337c0de`, `[0xf4f00690]=0xf493c980`). Live preflight and full
+38.7 MiB bundle + op-table staging with RAM FNV32 verification also passed.
+Details and exact results: `A35_STRATEGY_C_SMP.md` and `README.md`.
 
-**Recommendation: Strategy C** (the only route left; Strategy B is dead).
+**Recommendation: Strategy C (proven reversible); do not attempt the fuse on
+the working phone.** Strategy B is dead (ST2 verify keys live in EL3).
 
 ## 5. Proposed sequence (Strategy B)
 

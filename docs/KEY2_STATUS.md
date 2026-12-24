@@ -1,9 +1,13 @@
 # KEY2 fuse - status on the A35 (`s5e8835`)
 
-> **DO NOT FUSE YET.** The flash phase cannot run from the MMU-off payload on
-> the A35 (block I/O hangs the UFS ring, `A35_INCIDENT_2.md`). Fusing without a
-> matching flash bricks the phone. An MMU-on execution context has to be built
-> and tested first; `fuse_client.py` refuses `--armed` until then.
+> **DO NOT FUSE YET.** All *reversible* stages of the flash phase are built
+> and hardware-verified (MMU-on text stage-2, `blk_bread`/`blk_bwrite`, scratch
+> flash engine, live preflight, and full-image staging with RAM FNV32 check).
+> The remaining blockers are the **irreversible** OTP ABI (`0x16`/`0x17`
+> actually writing KEY2 on silicon), BL0 acceptance of the re-signed chain,
+> and the lack of a recovery path. Fusing without a matching flash bricks the
+> phone, so no armed run may be attempted on the working device;
+> `fuse_client.py --armed` and `flash_images.py --flash` refuse.
 
 > The KEY2 fuse is irreversible. There is no dry run. The only fuse attempt on
 > an s5e8835 device (SM-M356B, `bitiza/m356b-key2-research`) never came back:
@@ -24,11 +28,14 @@
 | AP-side resign rules | `AP_RESIGNED.tar.md5` produced (all AP images CodeSigned, `system_dlkm` rule added) |
 | OTP read selectors on A35 | `0x101`/`0x112`/`0x113` return `0` (unfused baseline, read-only) |
 | Fuse payload self-test on A35 hardware | preflight passed (`marker 0x110`), `smc16 = smc17 = 0` - the SMC was never reachable with the arm word 0 |
-| Block I/O from an MMU-off payload | **NOT viable on A35**: `blk_bwrite` and `blk_bread` both hang the UFS ring (USB port dies, phone needs a power cycle). No persistent write was made (the target was the disposable CACHE partition) |
+| Block I/O from an MMU-off payload | **NOT viable MMU-off**: `blk_bwrite`/`blk_bread` hang the UFS ring (`A35_INCIDENT_2.md`). Superseded by the MMU-on text stage-2 below; no persistent write was made in the MMU-off tests |
 | LK memory dump channel | payload reads LK memory and streams it over USB in 8-byte chunks; the COM flow is `dump-arm` + `dump-trigger` (fresh process, trigger sent once) |
 | ST2 verification key location | **not in LK RAM**: runtime scan of all BSS for BE `x`, LE-limb `x`, BE `y` returned no hits -> keys live in EL3 -> Strategy B impossible |
 | v3 SMP worker dispatch table | runtime dump of `0xf4f00620..0xf4f00698` (2026-12-24); callbacks at `0xf4f00670..0xf4f00690` are writable BSS pointers used in ordinary download sessions (`A35_STRATEGY_C_SMP.md`) |
-| Strategy C -> text stage-2 | wrapper at `0xf4ce2000` + `smp-hook` (`--resume`) + Unicorn PASS (`tools/emu_smp.py`). First hardware run (2026-12-24) proved the hook fires but cave `0xf4ce2000` is NX. **Text stage-2 route verified on hardware (2026-12-24):** the MMU-off payload writes stage-2 into RO+X text padding `0xf493c980`, re-enables the MMU, and stage-2 calls `blk_bread` -> status 0 + `firmware/sboot.bin[0:32]` MATCH (`A35_STRATEGY_C_SMP.md` section 5.1). Next: `blk_bwrite` probe on a disposable partition, then the flash phase |
+| Strategy C -> text stage-2 | first hook at NX cave `0xf4ce2000` faulted; **text stage-2 route hardware-verified**: MMU-off payload writes stage-2 into RO+X text `0xf493c980`, re-enables MMU via `0xf481db4c`, `blk_bread` status 0 + `sboot.bin[0:32]` MATCH; text-resident PAC/BTI SMP getter at `0xf493c980` with `[0xf4f00690]` patched passed 7/7 frames (`marker 0x1337c0de`, EL1 MMU-on, `w0=0x1234`) (`smp-text-hook`); `dev=lun` 0/1/4 confirmed (`text-dev-probe`); `docs/A35_STRATEGY_C_SMP.md` §§4-7 |
+| MMU-on block write + scratch flash engine | **Hardware PASS**: `text-write-probe` 512 B write/readback/restore on `fmp_selftest` (`count` in bytes, `start` in 512-B sectors), 5 statuses 0, `match=1`; `text-flash-test` RAM-op-table engine 20/20 frames, 7 ops, restored; fail-closed abort on first status/mismatch (6 injection tests in `emu_flash_errors.py`) |
+| Live preflight + full-image staging | **Hardware PASS**: `flash_images.py --preflight` live version `A356EXXUBEZJ2`, OTP `0/0/0`, live PIT 49 partitions, signatures/HMAC/`otp_data`/op table OK; `flash_images.py --stage-verify --resume` staged full 38.7 MiB re-signed BL bundle + 416 B op table and verified FNV32 in RAM (5/5 frames, `0xcda02db9`/`0xa2d865a4`), no `blk_bwrite`/OTP/flash |
+| Unicorn end-to-end validation | 13/13 `tools/emu_*.py` PASS: full 12-image flash (38/38 frames, 24 block calls), single-session `0x16`→`0x17`→`0x101`→flash with mocked EL3 + 3 fail-closed negatives, 6 mocked-EL3 OTP ABI hypotheses, 6 preflight fail-closed cases |
 | Fresh key set + HMAC triangle | generated locally (`a35-port/keys-test`), BL re-signed with it, `check ok: True` against our own public keys, `HMAC(KEY2, st1_pub[:136])[:32] == fld` footer |
 | Re-signed BL produced offline | `BL_..._RESIGNED.tar.md5` (test keys, do not flash) |
 | Stock BL + PIT archived | `a35-port/firmware/` |
@@ -37,7 +44,7 @@
 
 | # | Item | Type | What exactly |
 |---|---|---|---|
-| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. The MMU-on execution + block-read channel is **proven on hardware** (text stage-2: `A35_STRATEGY_C_SMP.md` section 5.1, `blk_bread` status 0, data == `sboot.bin[0:32]`). **Open:** stage-2 `blk_bwrite` on a disposable partition, the SMP-worker text wrapper, and the flash phase; then the fuse run itself. |
+| 1 | A35 fuse payload | build | All reversible stages are **DONE and hardware-verified** (preflight, MMU-on block read/write, scratch flash engine, live identity/PIT gate, full 38.7 MiB bundle + op table staging with RAM FNV32; fail-closed abort; 13/13 Unicorn PASS). **Not done / forbidden on the working phone:** real signed-image flash and real fuse — only on a sacrificial device after resolving items 2–5. |
 | 2 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | Unknown on s5e8835. EL3 may reject the write, or a non-zero return may not mean "nothing happened". Only one real attempt exists (M35) and it bricked the device. |
 | 3 | BL0 accepting the re-signed `fld.bin` | **irreversible** | Unknown. After the fuse, BL0 verifies `fld.bin` with KEY2; if our ST1 HMAC/signature chain is wrong the phone cannot boot and Download Mode is gone. |
 | 4 | Recovery path (EUB/test points) | planning | No reliable path is known for A35. Without one, any post-fuse failure is a hard brick. |
@@ -97,12 +104,12 @@ Both can only be answered by spending a device.
 
 ## Safety gates (from the M35 retrospective)
 
-- [ ] stock firmware of the exact build archived
-- [ ] key custody and independent verification of the HMAC triangle
-- [ ] non-destructive tests pass twice (read-back, block I/O on scratch, payload reset)
-- [ ] fuse payload run at least once with an invalid table and expected abort marker
+- [x] stock firmware of the exact build archived (`firmware/`)
+- [x] key custody and independent verification of the HMAC triangle (`keys-test/`, `preflight.py`)
+- [x] non-destructive tests pass repeatedly (read-back, block I/O + restore on scratch, payload reset)
+- [x] fuse/flash payload fail-closed negatives verified in Unicorn (`emu_fuse_flash.py`, `emu_flash_errors.py`, `emu_preflight_failclosed.py`); [ ] invalid-table abort on hardware
 - [ ] post-fuse state observable (payload returns to Download Mode or a mailbox
-      that the next session can read)
+      that the next session can read) - cannot be tested without spending a device
 - [ ] sacrificial device and accepted total loss
 - [ ] explicit go/no-go
 
