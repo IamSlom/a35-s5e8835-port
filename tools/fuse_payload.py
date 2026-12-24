@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Generate the A35 (s5e8835) fuse/flash payload.
 
-WARNING (2026-12-24): this legacy generator uses M35/upstream selectors
-`0x16`/`0x17` and a 192-byte `otp_data`.  A35 LK's own `[OTP]` string ->
-SMC mapping (`docs/A35_KEY2_ABI.md`) proves A35 uses:
+A35 LK's own `[OTP]` string -> SMC mapping (`docs/A35_KEY2_ABI.md`) gives:
   0x1   ROM_SECURE_BOOT_KEY program (0xa0-byte otp_data, x2=&otp_data)
   0x2   USE_ROM_SEC_BOOT_KEY program (enable)
   0x100 ROM_SECURE_BOOT_KEY check, 0x101 USE_ROM_SEC_BOOT_KEY read
-Do NOT use this legacy payload on A35 hardware.  See `tools/emu_a35_key2_abi.py`.
+
+Note: this payload's flash loop runs MMU-off, which hangs UFS on A35
+(`A35_INCIDENT_2.md`). The hardware-verified A35 flash path is the MMU-on text
+stage-2 flash engine (`tools/flash_images.py --flash`), which stages the full
+bundle and op table before invoking the same `0x1` -> `0x2` -> flash sequence.
 
 Layout (DRAM, staged by the host through the download-mode write primitive):
 
@@ -27,7 +29,7 @@ Layout (DRAM, staged by the host through the download-mode write primitive):
               +0x10 u32 lun
               +0x14 u32 reserved
   0xc5300000  bundle (concatenated images)
-  0xe0002000  otp_data (192 bytes: key[128], key_len, crc32, reserved[3])
+  0xe0002000  otp_data (0xa0=160 bytes: key[32], zero[96], key_len@0x80, crc32@0x84, zero[24])
   0xe0003000  status (u32 marker, u32 smc16 ret, u32 smc17 ret, u32 read101,
               u32 abort reason, u32 detail)
 
@@ -153,7 +155,7 @@ preflight_ok:
 
     movz x0, #0x1014
     movk x0, #0xc200, lsl #16
-    mov w1, #0x16
+    mov w1, #0x1
     movz x2, #0x2000
     movk x2, #0xe000, lsl #16
     mov x3, #0
@@ -165,7 +167,7 @@ preflight_ok:
 
     movz x0, #0x1014
     movk x0, #0xc200, lsl #16
-    mov w1, #0x17
+    mov w1, #0x2
     mov x2, #0
     mov x3, #0
     smc #0

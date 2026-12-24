@@ -9,23 +9,25 @@ Download-mode research port of the public SVE-2026-3546 proof of concept
 > is a flashing or fusing service. Read [`docs/KEY2_STATUS.md`](docs/KEY2_STATUS.md)
 > before doing anything on hardware.
 
-> **DO NOT FUSE YET.** Every *reversible* piece of the chain is now built and
-> hardware-verified, but two questions can only be answered by spending a
-> device: whether `0x16`/`0x17` actually writes/enables KEY2 on `s5e8835`
-> silicon (EL3 is encrypted and unavailable offline), and whether BL0 will boot
-> a chain re-signed with our KEY2. There is no known recovery path. Flashing a
-> re-signed BL onto the unfused working phone is itself a one-way trust
-> transition (stock firmware is refused afterwards). `fuse_client.py --armed`
-> and `flash_images.py --flash` therefore refuse. **No fuse, no OTP write and
-> no re-signed-image flash was ever performed on the working phone.**
+> **Fuse status:** every *reversible* stage of the chain is now built and
+> hardware-verified. The remaining irreversible test is A35's KEY2 program
+> (`SMC 0xc2001014, sel=0x1` with the 0xa0-byte struct) and use-key enable
+> (`sel=0x2`), followed by flashing the matching re-signed BL in the same
+> session (`docs/A35_KEY2_ABI.md`). M35's `0x16`/`0x17` selectors do not exist
+> on A35. EL3/BL1 ROM is not in the OTA, so EL3 validation order and BL0
+> acceptance of the re-signed chain can only be answered by a one-way test;
+> there is no known recovery path. Armed runs are explicit opt-in
+> (`--irreversible --confirm FUSE-A35`) on an expendable device.
+> **No fuse, no OTP write and no re-signed-image flash was performed on the
+> working phone by this work.**
 
 **Status (2026-12-24):** EL1 execution, MMU-on code execution from LK text,
 MMU-on `blk_bread`/`blk_bwrite`, verified scratch flash engine, text-resident
-SMP worker wrapper, live fail-closed identity/PIT preflight, and staging +
-in-RAM FNV32 verification of the complete 38.7 MiB re-signed BL bundle and
-416 B op table are **all proven on hardware**. 13/13 Unicorn self-tests PASS,
-including a full 12-image flash emulation and mocked-EL3 single-session
-fuse→flash ordering.  No fuse was ever attempted from this work.
+SMP worker wrapper, live fail-closed identity/PIT preflight, read-only OTP
+fingerprint, A35 KEY2 ABI discovery, and staging + in-RAM FNV32 verification
+of the complete 38.7 MiB re-signed BL bundle and 416 B op table are **all
+proven on hardware**. 16/16 Unicorn self-tests PASS, including a full 12-image
+flash emulation and A35 single-session `0x1`→`0x2`→MMU-on fuse+flash ordering.
 
 ---
 
@@ -79,8 +81,8 @@ Everything reversible is done and hardware-verified. What remains:
 | 1 | `0x16`/`0x17` actually writing/enabling KEY2 on `s5e8835` | **irreversible unknown** | Unresolvable offline | EL3 `tzar.img` is encrypted (entropy 6.99); mocked-EL3 hypotheses in `emu_otp_abi.py` only. An error return is not proof of "nothing happened". |
 | 2 | BL0 accepting the re-signed `fld.bin` with new KEY2 | **irreversible unknown** | Unresolvable offline | Wrong ST1 HMAC/signature chain = no boot and no Download Mode. |
 | 3 | Recovery path (EUB / test points) | planning | none known | Without one, any post-fuse failure is a hard brick. |
-| 4 | Sacrificial device + explicit go/no-go | decision | pending | The fuse must never be attempted on the only working phone. |
-| 5 | Armed fuse → flash on sacrificial hardware | irreversible | Unicorn PASS only | Single-session `0x16`→`0x17`→flash ordering + fail-closed gates verified with mocked EL3; `fuse_client.py --armed` and `flash_images.py --flash` keep refusing. |
+| 4 | Sacrificial device + explicit go/no-go | decision | pending | The fuse is one-way; run the test only on a sacrificial device. |
+| 5 | Armed fuse → flash on sacrificial hardware | irreversible | Unicorn PASS only | Single-session A35 `0x1`→`0x2`→MMU-on flash ordering + fail-closed gates verified with mocked EL3 (`tools/emu_a35_fused_flash.py`, 40/40 frames); `--flash` available with explicit opt-in. |
 
 Details and gates: [`docs/KEY2_STATUS.md`](docs/KEY2_STATUS.md),
 [`docs/FUSE_PATH_DESIGN.md`](docs/FUSE_PATH_DESIGN.md).
@@ -146,7 +148,7 @@ tools/a35_exec.py          download-mode client: text-blk-probe, text-write-prob
                            text-flash-test, smp-text-hook, text-dev-probe,
                            live-identity, dump/scan/otp/mmu actions
 tools/flash_images.py      offline + live fail-closed preflight, --stage-verify
-                           (--flash always refused)
+                           (--flash requires --irreversible --confirm FUSE-A35)
 tools/flash_image_plan.py  offline 12-image op-table planner
 tools/tzar_decode.py       LZ4 legacy-frame decoder for tzar.img + ELF/string survey
 tools/secure_img_info.py   offline header/entropy/region survey of LUN-4 secure images

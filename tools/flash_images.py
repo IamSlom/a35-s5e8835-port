@@ -10,7 +10,9 @@ Modes:
                                 into RAM, then verify FNV32 of both in RAM via
                                 a READ-ONLY MMU-on stage-2.
                                 NO blk_bwrite, NO OTP write, NO fuse.
-  --flash                       ALWAYS REFUSED (use fuse_client.py --armed).
+  --flash [--irreversible --confirm FUSE-A35 --port COMx]
+                              A35 KEY2 fuse (0x1/0x2) + MMU-on flash in one
+                              session; opt-in confirmation required.
 
 Staging layout (ascending, no overlaps):
   0xc5000000  payloads.text_stage_payload(stage2_stage_verify)
@@ -191,6 +193,59 @@ def stage_verify(session, bundle, op_blob):
     return ok
 
 
+def fuse_and_flash(session, bundle, op_blob, otp_data, entries):
+    """Single-session A35 KEY2 fuse (0x1/0x2) + MMU-on flash engine.
+
+    opt-in path: requires --irreversible --confirm FUSE-A35.
+    Runs the A35-correct fuse SMCs, then the hardware-verified MMU-on flash
+    engine over the staged 12-image op table, in one session with no reboot.
+    """
+    stage2 = payloads.stage2_flash_engine()
+    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000)
+    ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
+                                A.STACK_ADDR, A.CLEAN_DCACHE,
+                                A.SPSR_EL1H_MASKED)
+    stack = struct.pack("<QQ", 0, A.OUT_BASE) + bytes(0x10)
+    blobs = [(A.OUT_BASE, payload),
+             (F.BUNDLE_ADDR, bundle),
+             (payloads.FLASH_OP_TABLE, op_blob),
+             (0xE0002000, otp_data),
+             (A.CTX_ADDR, ctx),
+             (A.STACK_ADDR, stack),
+             (A.REPLY_PTR, struct.pack("<Q", A.CTX_ADDR)[:6])]
+    nframes = 2 + 1 + 3 * len(entries) + 1
+    want = [0, 0, int.from_bytes(b"S2FLASH!", "little")]
+    want += [0] * (3 * len(entries)) + [len(entries)]
+    print(f"[fuse] staging A35 fuse+flash payload, "
+          f"{len(bundle):#x} B bundle, {len(entries)} ops, {nframes} frames",
+          flush=True)
+    session.enter_compressed()
+    F.stage(session, blobs)
+    session.reset_cursor()
+    print(f"[fuse] arm {A.TX_TRAMPOLINE:#x} <- {A.CONTEXT_RESTORE:#x}",
+          flush=True)
+    frames = []
+    try:
+        reply = session.write_mem(
+            0, A.TX_TRAMPOLINE,
+            struct.pack("<Q", A.CONTEXT_RESTORE), raw=True)
+        print(f"[fuse] arm reply {reply.hex(' ')}", flush=True)
+        if reply[:4] != b"\x66\x00\x00\x00":
+            frames.append(reply)
+    except Exception as exc:
+        print(f"[fuse] arm transport ended: {type(exc).__name__}: {exc}",
+              flush=True)
+        return False
+    frames = A._poll_frames(session, nframes, tag="[fuse]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    print(f"[fuse] smc_0x1={values[0]:#x} smc_0x2={values[1]:#x} "
+          f"frames={len(values)}/{nframes}", flush=True)
+    ok = values == want
+    print(f"[fuse] {'PASS - A35 KEY2 fuse + flash completed' if ok else 'FAIL'}"
+          f" ({len(values)}/{nframes} frames)", flush=True)
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bl", type=pathlib.Path,
@@ -204,17 +259,27 @@ def main():
     ap.add_argument("--stage-verify", action="store_true",
                     help="stage full bundle + op table and verify FNV32 in RAM")
     ap.add_argument("--flash", action="store_true",
-                    help="always refused (use fuse_client.py --armed)")
+                    help="A35 KEY2 fuse (0x1/0x2) + MMU-on flash in one session; "
+                         "requires --irreversible --confirm FUSE-A35")
+    ap.add_argument("--irreversible", action="store_true",
+                    help="opt in to the one-way KEY2 fuse")
+    ap.add_argument("--confirm", default="",
+                    help="explicit confirmation token FUSE-A35 for --flash")
     ap.add_argument("--resume", action="store_true",
                     help="attach to a live LOKE session without handshake")
     args = ap.parse_args()
 
     if args.flash:
-        print("REFUSED: flashing a re-signed BL is a one-way trust transition. "
-              "Use fuse_client.py --armed only on a sacrificial device "
-              "after all preflights pass.", flush=True)
-        return 2
-    if not (args.preflight or args.stage_verify):
+        missing = [x for x, ok in (
+            ("--irreversible", args.irreversible),
+            ("--confirm FUSE-A35", args.confirm == "FUSE-A35"),
+            ("--port", bool(args.port)),
+        ) if not ok]
+        if missing:
+            print("opt-in required for --flash: " + ", ".join(missing),
+                  flush=True)
+            return 2
+    elif not (args.preflight or args.stage_verify):
         args.preflight = True
 
     session = None
@@ -256,6 +321,9 @@ def main():
     if not session:
         print("NOTE: --stage-verify needs --port", flush=True)
         return 1
+    if args.flash:
+        otp = F.otp_data(True, args.keys / "hmac.bin")
+        return 0 if fuse_and_flash(session, bundle, op_blob, otp, entries) else 1
     return 0 if stage_verify(session, bundle, op_blob) else 1
 
 

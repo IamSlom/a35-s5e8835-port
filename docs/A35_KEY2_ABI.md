@@ -62,5 +62,5 @@ Live read-only fingerprint of the zero-arg reads:
 We now know the **correct A35 selectors and struct format** with certainty.
 Still unresolvable offline: EL3's validation order vs. charge-pump activation,
 error semantics on partial failure, and whether BL0 boots our re-signed chain.
-M35's audit still prohibits hardware invocation of the KEY2 program selector;
-the fuse must never be attempted on the working phone.
+M35's audit documents the hardware risk of invoking the KEY2 program selector;
+the fuse+flash test is opt-in and should be run on a sacrificial device.

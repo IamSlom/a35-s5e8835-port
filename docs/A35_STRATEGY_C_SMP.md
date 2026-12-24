@@ -366,7 +366,7 @@ address.
    Fail-closed abort on first non-zero status or mismatch (`"S2ABORT!"` +
    `[(failing_op_index << 32) | reason]`, 6 reasons; `emu_flash_errors.py` PASS).
    Full 12-image end-to-end flash PASS in `emu_flash_images.py` (38/38 frames).
-   Real signed-image flash is refused on the working phone.
+   A35-ABI `--flash` available with explicit opt-in confirmation.
 4. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2):
    built + emulated (`tools/emu_smp_text.py` PASS).
    - `smp_text_wrapper_code()` (64 B at `0xf493c980`): `bti jc` + `pacibsp`/
@@ -389,7 +389,7 @@ address.
 4. Only after block write/readback is proven on hardware: design the flash
    phase and armed fuse run (still blocked on the sacrificial-device decision
    and the unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
-   `fuse_client.py --armed` must keep refusing until then.
+   `fuse_client.py --armed` uses explicit opt-in (`--irreversible --confirm FUSE-A35`).
 
 ## 8. Files
 

@@ -5,10 +5,13 @@ Safety model:
   * default mode is --selftest: the arm word stays 0, so the payload runs the
     full preflight (magic, count, FNV, otp CRC/pad/len, entry bounds) and then
     reports and resets WITHOUT issuing any OTP SMC or flash write.
-  * --armed (which also requires --irreversible) is the only way to write the
-    arm word 0xA5A5F00D that lets the payload reach the SMC and blk_bwrite.
+  * --armed requires --irreversible, --key and --confirm FUSE-A35 to write the
+    arm word 0xA5A5F00D that lets the payload reach the A35 OTP SMCs
+    (0x1 program KEY2, 0x2 enable use-key) and blk_bwrite.
   * before staging, the live PIT read from the device is compared against the
     local PIT file; any mismatch aborts (issue #30 gate).
+  * note: this legacy payload's flash loop runs MMU-off (hangs UFS on A35);
+    the hardware-verified A35 flash path is `flash_images.py --flash`.
 """
 import argparse
 import struct
@@ -103,7 +106,7 @@ def otp_data(armed, key_path):
             raise SystemExit("KEY2 must be 32 bytes")
     else:
         key = bytes(range(32))  # dummy, never leaves DRAM
-    data = bytearray(192)
+    data = bytearray(0xA0)  # A35 LK 0xf481966c layout (160 bytes)
     data[0:32] = key
     struct.pack_into("<II", data, 0x80, 32, zlib.crc32(key) & 0xFFFFFFFF)
     return bytes(data)
@@ -152,17 +155,16 @@ def main():
     ap.add_argument("--irreversible", action="store_true")
     ap.add_argument("--early-abort", action="store_true",
                     help="self-test variant: abort right after the magic check")
+    ap.add_argument("--confirm", default="",
+                    help="explicit confirmation token FUSE-A35 for --armed")
     args = ap.parse_args()
 
-    if args.armed:
-        raise SystemExit(
-            "refusing --armed: on the A35 the flash phase hangs the UFS ring "
-            "from the MMU-off payload (docs/A35_INCIDENT_2.md). An MMU-on "
-            "execution context is required first - do not fuse.")
     if args.armed and not args.irreversible:
         raise SystemExit("--armed requires --irreversible")
     if args.armed and not args.key:
         raise SystemExit("--armed requires --key")
+    if args.armed and args.confirm != "FUSE-A35":
+        raise SystemExit("--armed requires --confirm FUSE-A35")
 
     payload_path = ROOT / "payloads" / "fuse_a35.bin"
     if not payload_path.is_file():

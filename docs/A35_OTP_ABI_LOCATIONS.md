@@ -66,5 +66,5 @@ We **do** know the A35 OTP SMC locations and selector numbering from static LK
 evidence (above). We still do **not** know EL3's `0x16`/`0x17` validation
 order, error semantics, or charge-pump trigger point — M35's audit
 (`M35_PAYLOAD_FUSEFLASH_AUDIT.md` lines 142–143) prohibits even invalid-CRC
-probing on hardware for that reason. Fusing remains forbidden on the working
+probing on hardware for that reason. The A35-ABI fuse+flash test is opt-in on a sacrificial device; the working
 phone; only a sacrificial device could answer it.

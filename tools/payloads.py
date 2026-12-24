@@ -1641,6 +1641,95 @@ sf_loop:
     """)
 
 
+def a35_fuse_flash_writer(stage2, otp=0xE0002000, dest=TEXT_STAGE2_ADDR,
+                          payload_base=0xC5000000, blob_off=0x400,
+                          tx_fn=0xF480FE9C, smc=LIVE_ID_SMC):
+    """MMU-off A35 fuse + MMU-on flash engine launcher (opt-in armed path).
+
+    Copies `stage2` (the MMU-on flash engine) into LK text padding, runs the
+    A35 KEY2 fuse SMCs from LK's own ABI (0x1 program with `otp`, 0x2 enable),
+    streams their two status frames, then enables the MMU through 0xf481db4c
+    with x30=dest so the MMU-on flash engine runs with the staged op table.
+
+    A35 OTP ABI: docs/A35_KEY2_ABI.md.  Only for an explicitly opted-in run.
+    """
+    src = payload_base + blob_off
+    n = len(stage2)
+    align = (n + 0x3F) & ~0x3F
+    code = asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x19', src)}
+    {_imm64('x20', dest)}
+    mov w21, #{n}
+copy_loop:
+    ldrb w22, [x19], #1
+    strb w22, [x20], #1
+    subs w21, w21, #1
+    b.ne copy_loop
+    // SMC 0x1: ROM_SECURE_BOOT_KEY program (x2 = &otp_data, 0xa0 bytes)
+    {_imm64('x0', smc)}
+    mov w1, #0x1
+    {_imm64('x2', otp)}
+    mov x3, xzr
+    dsb sy
+    smc #0
+    mov x19, x0
+    mov x0, sp
+    str x19, [sp]
+    mov x20, sp
+    dc civac, x20
+    dsb sy
+    mov x0, sp
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    cbnz w19, halt
+    // SMC 0x2: USE_ROM_SEC_BOOT_KEY program (enable)
+    {_imm64('x0', smc)}
+    mov w1, #0x2
+    mov x2, xzr
+    mov x3, xzr
+    dsb sy
+    smc #0
+    mov x19, x0
+    str x19, [sp]
+    mov x20, sp
+    dc civac, x20
+    dsb sy
+    mov x0, sp
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    cbnz w19, halt
+    // clean stage-2 text, flush I-cache/TLB, re-enable MMU into dest
+    {_imm64('x20', dest)}
+    add x23, x20, #{align:#x}
+clean:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x23
+    b.lo clean
+    dsb sy
+    ic ialluis
+    dsb ish
+    isb
+    tlbi vmalle1is
+    dsb ish
+    isb
+    {_imm64('x30', dest)}
+    movz x9, #0xdb4c
+    movk x9, #0xf481, lsl #16
+    br x9
+halt:
+    b halt
+    """)
+    if len(code) > blob_off:
+        raise ValueError("writer code overlaps the embedded stage-2 blob")
+    return code + bytes(blob_off - len(code)) + stage2
+
+
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
                        blob_off=0x400):
     """MMU-off reply payload: copy `stage2` into LK text, clean caches, enable

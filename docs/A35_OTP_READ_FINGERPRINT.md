@@ -44,7 +44,7 @@ they are the irreversible fuse and cannot be probed on the working phone.
 This gives the maximum safe live visibility into EL3's OTP/rollback/lock
 state without risking the KEY2 fuse. It cannot reveal EL3's `0x16`/`0x17`
 validation order or charge-pump behaviour (EL3 code is not in the OTA), so
-the fuse remains forbidden on the working phone.
+the fuse is one-way; run the test on a sacrificial device.
 
 ## Hardware result (2026-12-24, `a35_exec.py otp-fingerprint`, PASS 73/73)
 
@@ -84,6 +84,6 @@ Key observations:
   the OTA), but this is a **reproducible read-only baseline** usable on a
   sacrificial device to detect post-fuse OTP state changes.
 
-`0x16`/`0x17` are still never called: conduit liveness for reads is not proof
+A35 uses `0x1`/`0x2`, not `0x16`/`0x17`; read liveness is not proof of write safety
 of write safety (M35 audit: no invalid-CRC probing, no hardware write
 invocations).

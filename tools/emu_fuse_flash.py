@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Unicorn-only emulation of item 5: single-session fuse -> flash ordering.
+"""Unicorn-only emulation of M35's single-session fuse -> flash ordering.
+
+A35 comparison model only: A35's real ABI is `0x1`/`0x2` + 0xa0 struct
+(`docs/A35_KEY2_ABI.md`), validated in `tools/emu_a35_fused_flash.py`.
 
 Models the irreversible sequence with a MOCKED EL3 SMC handler (no hardware,
 no OTP write, no flash):

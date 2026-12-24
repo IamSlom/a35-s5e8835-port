@@ -5,7 +5,7 @@ Emulates payloads.live_identity_payload with mocked read-only SMC returns and
 configurable LK version string, then feeds the resulting 6 TX frames into the
 exact host gate flash_images.parse_live_frames().  Checks acceptance on the
 matching unfused baseline and fail-closed rejection on wrong version, non-zero
-OTP selectors, truncated frames, and bad magic.  Also checks --flash refusal.
+OTP selectors, truncated frames, and bad magic.  Also checks the --flash opt-in confirmation gate.
 """
 import pathlib
 import sys
@@ -87,15 +87,15 @@ def main():
         all_ok &= passed
         print(f"{'PASS' if passed else 'FAIL'}  {name:<26} "
               f"ok={ok} ver={ver!r} otp={otp}")
-    # host --flash must always refuse (exit code 2)
+    # host --flash requires explicit opt-in (exit code 2 without confirmation)
     old = sys.argv
     sys.argv = ["flash_images.py", "--flash"]
     try:
-        refused = FI.main() == 2
+        gated = FI.main() == 2
     finally:
         sys.argv = old
-    print(f"{'PASS' if refused else 'FAIL'}  --flash refusal")
-    all_ok &= refused
+    print(f"{'PASS' if gated else 'FAIL'}  --flash opt-in gate")
+    all_ok &= gated
     print("PASS - live identity preflight fail-closed"
           if all_ok else "FAIL")
     return 0 if all_ok else 1

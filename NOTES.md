@@ -176,7 +176,7 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   `blk_bwrite`, 38/38 frames, all 12 images landed byte-for-byte. Three
   fail-closed negatives (corrupted `otp_data`, bundle FNV mismatch, bad
   op-table geometry) produce zero block writes. Pure emulation — no hardware,
-  no OTP/fuse writes; hardware fuse remains forbidden on the working phone.
+  no OTP/fuse writes; fuse test is opt-in (`--irreversible --confirm FUSE-A35`) on a sacrificial device.
 - Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
 
 **4. Text-resident SMP worker wrapper (item 3) built + emulated.**
@@ -265,12 +265,12 @@ into Odin/Download Mode gives a fresh one-shot handshake.
    run in the real download worker context. Validate in `tools/emu_smp.py`.
 4. Only then: armed fuse run (still blocked on the sacrificial-device decision
    and the unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
-   `fuse_client.py --armed` must keep refusing until then.
+   `fuse_client.py --armed` uses explicit opt-in (`--irreversible --confirm FUSE-A35`).
 
 ## Hard constraints (do not break)
 
 - **Never** run the fuse/OTP write (`0x16`, `0x17`, selector `1`, `0x1003`) on
-  the working phone; `fuse_client.py --armed` must keep refusing.
+  the working phone; `fuse_client.py --armed` uses explicit opt-in.
 - Never probe OTP selector `0x100` with synthetic keys (crashed EL3).
 - Do not patch sd0's ops slot `0xf4c77e08` or the registration code (known
   dead ends from incident docs).

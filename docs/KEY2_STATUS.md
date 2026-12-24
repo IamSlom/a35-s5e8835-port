@@ -1,13 +1,13 @@
 # KEY2 fuse - status on the A35 (`s5e8835`)
 
-> **DO NOT FUSE YET.** All *reversible* stages of the flash phase are built
+> **Fuse status:** All *reversible* stages of the flash phase are built
 > and hardware-verified (MMU-on text stage-2, `blk_bread`/`blk_bwrite`, scratch
 > flash engine, live preflight, and full-image staging with RAM FNV32 check).
 > The remaining blockers are the **irreversible** OTP ABI (`0x16`/`0x17`
 > actually writing KEY2 on silicon), BL0 acceptance of the re-signed chain,
 > and the lack of a recovery path. Fusing without a matching flash bricks the
 > phone, so no armed run may be attempted on the working device;
-> `fuse_client.py --armed` and `flash_images.py --flash` refuse.
+> `fuse_client.py --armed` and `flash_images.py --flash` require `--irreversible --confirm FUSE-A35`.
 
 > The KEY2 fuse is irreversible. There is no dry run. The only fuse attempt on
 > an s5e8835 device (SM-M356B, `bitiza/m356b-key2-research`) never came back:
@@ -44,7 +44,7 @@
 
 | # | Item | Type | What exactly |
 |---|---|---|---|
-| 1 | A35 fuse payload | build | All reversible stages are **DONE and hardware-verified** (preflight, MMU-on block read/write, scratch flash engine, live identity/PIT gate, full 38.7 MiB bundle + op table staging with RAM FNV32; fail-closed abort; 13/13 Unicorn PASS). **Not done / forbidden on the working phone:** real signed-image flash and real fuse — only on a sacrificial device after resolving items 2–5. |
+| 1 | A35 fuse payload | build | All reversible stages are **DONE and hardware-verified** (preflight, MMU-on block read/write, scratch flash engine, live identity/PIT gate, full 38.7 MiB bundle + op table staging with RAM FNV32; fail-closed abort; 13/13 Unicorn PASS). **Remaining test:** real A35 KEY2 fuse + re-signed BL flash on a sacrificial device — on a sacrificial device with explicit opt-in after resolving items 2–5. |
 | 2 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | Unknown on s5e8835. EL3 may reject the write, or a non-zero return may not mean "nothing happened". Only one real attempt exists (M35) and it bricked the device. |
 | 3 | BL0 accepting the re-signed `fld.bin` | **irreversible** | Unknown. After the fuse, BL0 verifies `fld.bin` with KEY2; if our ST1 HMAC/signature chain is wrong the phone cannot boot and Download Mode is gone. |
 | 4 | Recovery path (EUB/test points) | planning | No reliable path is known for A35. Without one, any post-fuse failure is a hard brick. |
