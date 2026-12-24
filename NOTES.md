@@ -155,7 +155,10 @@ into Odin/Download Mode gives a fresh one-shot handshake.
 - `a35_exec.py smp-text-hook [--resume]` verifies the worker ABI via
   `blr x9` (x0 = dummy job with [job+0x28]=0x1234) and streams 7 frames:
   `"SMPTEXT!"`, marker, sctlr, daif, currentel, w0=0x1234, slot.
-- `tools/emu_smp_text.py` -> **PASS**. Hardware run pending reboot.
+- `tools/emu_smp_text.py` -> **PASS**. **Hardware PASS (2026-12-24,
+  `smp-text-hook`)**: 7/7 frames — `"SMPTEXT!"`, marker `0x1337c0de`,
+  `sctlr=0xc5183f` (M=1), `daif=0`, `currentel=0x4`, `w0=0x1234`,
+  slot `0xf493c980`. Item 3 complete.
 
 ## Already-verified `text-blk-probe` output (for reference)
 
