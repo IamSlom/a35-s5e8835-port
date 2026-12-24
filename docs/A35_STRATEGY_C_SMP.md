@@ -1,7 +1,10 @@
 # Strategy C - in-thread execution via the v3 SMP parallel-download worker
 
 Status: **hook surface proven reachable; first hardware run faulted because the
-cave is NX under LK's MMU** (2026-12-24).
+cave is NX under LK's MMU** (2026-12-24). New route built + emulated:
+**text stage-2** writes code into the RO+X text padding from the MMU-off reply
+payload, re-enables the MMU and jumps to it; `text-blk-probe` is ready for a
+first hardware run.
 Everything here is reversible: only LK RAM is written. No OTP, no fuse, no flash.
 
 ## 1. Why this matters
@@ -189,7 +192,67 @@ first hardware run without needing any other assumption.
 BTI: not evaluated yet; `SCTLR_EL1` at runtime and the fault status would tell
 (not needed if text is used, the existing targets all start with `pacibsp`).
 
-## 5. Options from here (in order of preference)
+## 5. Text stage-2 route: self-contained MMU-on execution (built + emulated)
+
+The reply-context payload (`boot_payload` chain) runs at EL1 with the **MMU
+off**. With the MMU off, stores to LK text bypass the AP[2]=1 read-only
+permission, so the payload can copy code into the LK text padding at
+`0xf493c980`:
+
+- `0xf493c980..0xf493d000` is `0x680` zero bytes inside the executable map
+  (`0xf4800000..0xf4944c28`), directly after the `msr vbar_el1,x0; ret` helper
+  at `0xf493c978` and before a function at `0xf493d000`; no `adrp+add` or
+  literal references exist in the image.
+- The writer payload (`payloads.text_stage_payload`) embeds the stage-2 blob
+  at `payload+0x400`, copies it to `0xf493c980`, runs `dc civac` over it,
+  `dsb sy; ic ialluis; dsb ish; isb`, `tlbi vmalle1is; dsb ish; isb`, then
+  sets `x30 = 0xf493c980` and `br` to the `MMU_ENABLE` gadget `0xf481db4c`
+  (`mrs sctlr_el1; orr #1; orr #4; msr; isb; ret`). The gadget's `ret` lands
+  on stage-2 with the MMU (and caches) back on, using LK's existing
+  TTBR0/TTBR1/TCR/MAIR.
+- Stage-2 (`payloads.stage2_block_probe`, 360 bytes, starts with raw
+  `bti jc` = `0xd50324df`) runs from text with `sp` switched to `0xe00ffe00`
+  (mapped RW RAM). It sends 4 x 8-byte frames through the LK USB TX
+  (`0xf480fe9c`):
+  - `"S2ALIVE!"`, `SCTLR_EL1`, `TTBR0_EL1`, `TCR_EL1`;
+  then fills `0xc5400000` with `0xdeadbeef`, cleans the lines, calls
+  `blk_bread(0xc5400000, 0, 0x14000, 0x200)`, invalidates the buffer lines,
+  and sends 5 more frames:
+  - `status` (u64 from w0), `buf[0:8]`, `buf[8:16]`, `buf[16:24]`, `buf[24:32]`.
+  It then spins.
+
+Host action (one process, does its own handshake):
+
+```powershell
+$py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
+$env:PYTHONPATH = (Resolve-Path 'tools').Path
+& $py tools\a35_exec.py --port COM5 text-blk-probe
+```
+
+`a35_exec.py text-blk-probe`: handshake -> stage writer payload at OUT_BASE,
+ctx, stack, REPLY_PTR via the cursor walk -> reset cursor -> arm TX_TRAMPOLINE
+<- CONTEXT_RESTORE -> close/reopen COM (no handshake) -> send `pkt(102,0)`
+(if the reply is the normal `66 00 00 00` frame, send it again, max 3) ->
+read the 9 8-byte frames.
+
+Emulation: `tools/emu_stage2.py` -> PASS. It stubs the MMU_ENABLE gadget as
+`ret`, stubs TX and blk_bread, and checks the text copy, the 9 frames
+(`"S2ALIVE!"`, sctlr, ttbr0, tcr, status 0, 4 pattern qwords) and the call
+arguments `(0xc5400000, 0, 0x14000, 0x200)`.
+
+First hardware run result: **pending** (phone in Download Mode, fresh handshake
+available).
+
+Decision tree for the run:
+
+| observation | meaning | next |
+|---|---|---|
+| no `S2ALIVE!` frame, normal replies only | hijack did not fire / payload did not run | retry after reboot / check arm timing |
+| `S2ALIVE!` + sctlr bit0=1, then timeout | MMU-on text stage worked; `blk_bread` hung or reset | try unmasked DAIF, or the SMP worker thread |
+| 9 frames, status=0 and data == sboot[0:32] | **MMU-on block I/O proven** | build flash-phase stage-2 (`blk_bwrite` on a disposable partition, NOT CACHE) |
+| 9 frames, status=0xffffffff | device lookup or read failed | dump `0xf4c7c5f8` mode / device names under MMU-on |
+
+## 6. Other options considered (if the text stage-2 route fails)
 
 1. **Redirect the callback to existing LK text (no new code).** The text is
    executable and RO. We can point `[0xf4f00690]` at any existing text address
@@ -224,36 +287,36 @@ from the normal download handler in EL1 with the MMU on unless proven
 otherwise; check by reading a text page before/after a write to an unused text
 address.
 
-## 6. Next steps
+## 7. Next steps
 
-1. Power state: user rebooted the phone to Odin/Download Mode after the failed
-   run. A fresh Download Mode boot has a fresh one-shot handshake.
-2. **Check text writability** (one boot, reversible): in `--resume`/normal
-   flow, `write_mem(0, <unused text addr>, b"AB")` then `read_mem(<addr>, 4)`
-   in the same process. If it returns `4142` -> option 2 viable.
-   - Expected if CPU store with MMU: write command fails / session hangs.
-3. If text is writable: put the 52-byte wrapper into unused text padding, set
-   `[0xf4f00690]` and trigger (same `smp-hook` flow; expect marker in the same
-   session, sctlr bit0=1, currentel=EL1).
-4. If text is NOT writable: test writing a PTE (same RO question - likely same
-   answer), so fall back to option 1: point `[0xf4f00690]` at an existing text
-   target and observe. Candidates to explore: any text wrapper that uses x0 as
-   a job pointer and calls `blk_bread`/`blk_bwrite`, e.g. functions around
-   `0xf4864bxx` (the v3 helpers) or `0xf4864d98` (loop). Even simpler:
-   redirect to a text function that just returns a different value to confirm
-   the callback is actually invoked in this transfer (no marker needed, no
-   fault): e.g. `0xf4864b5c` (`ldr w0,[x0,#0x28]; ret` without PAC?) or any
-   `mov w0,#imm; ret` in text; behavior change in the transfer tells us the
-   hook ran. Once invocation is proven without a fault, think about chaining
-   into block I/O.
-5. If worker-context block I/O works: prototype `blk_bread` into DRAM and copy
-   bytes to a readable address; then `blk_bwrite` on a disposable partition
-   (NOT CACHE); then only-in-armed-run flash phase and fuse.
+1. Power state: phone is in Download Mode with a fresh one-shot handshake.
+2. **Run `text-blk-probe`** (single process, read-only):
+   `& $py tools\a35_exec.py --port COM5 text-blk-probe`
+   Then act on the section 5 decision table.
+3. If the 9 frames arrive with status 0 and `data == sboot[0:32]`: MMU-on
+   block I/O is proven from our own code in text. Next build:
+   - a stage-2 `blk_bwrite` test on a **disposable, non-CACHE** partition
+     (e.g. `UL_KEYS` scratch or another harmless scratch partition; never
+     CACHE, never bootloader), and
+   - an SMP-worker-targeted text wrapper (`[0xf4f00690]` -> text stage-2) so
+     the flash phase can also run inside the real download worker thread.
+4. If only `S2ALIVE!` frames arrive (blk_bread hangs): retry with DAIF
+   unmasked (add `msr daifclr, #3` before the call in stage-2) or move the
+   block call into the SMP worker (`smp-hook` with the wrapper placed in text
+   at `0xf493c980` instead of the NX cave `0xf4ce2000`).
+5. If no `S2ALIVE!` frame: reboot into Download Mode and re-check the arm
+   timing / whether the writer payload ran (e.g. set a DRAM marker before the
+   MMU switch).
+6. Only after block I/O is proven: design the flash phase and armed fuse run
+   (still blocked on the sacrificial-device decision and the unresolved OTP
+   `0x16/0x17` vs selector `1`/`0x1003` ABI question).
+   `fuse_client.py --armed` must keep refusing until then.
 
-## 7. Files
+## 8. Files
 
 | File | Role |
 |---|---|
-| `tools/a35_exec.py` | `smp-hook [--resume]`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger`, `read` |
-| `tools/payloads.py` | `smp_marker_wrapper`, `mem_dump`, `scan_keys` |
-| `tools/emu_smp.py` | Unicorn check of the wrapper (PASS) |
+| `tools/a35_exec.py` | `text-blk-probe`, `smp-hook [--resume]`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger`, `read` |
+| `tools/payloads.py` | `stage2_block_probe`, `text_stage_payload`, `smp_marker_wrapper`, `mem_dump`, `scan_keys` |
+| `tools/emu_smp.py` | Unicorn check of the SMP wrapper (PASS) |
+| `tools/emu_stage2.py` | Unicorn check of the text writer + stage-2 block probe (PASS) |

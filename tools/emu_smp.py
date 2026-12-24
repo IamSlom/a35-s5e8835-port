@@ -20,7 +20,7 @@ MARKER = 0xF4F00400
 
 
 def main():
-    code = payloads.asm(payloads.smp_marker_wrapper(MARKER))
+    code = payloads.smp_marker_wrapper_code(MARKER)
     mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     mu.mem_map(0x1000, 0xF000)
     mu.mem_write(0x1000, code)

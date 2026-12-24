@@ -872,6 +872,105 @@ def action_smp_hook(port, trace=False, resume=False):
     return 1
 
 
+def action_text_blk_probe(port, trace=False):
+    """Text stage-2 probe: copy code into LK text, re-enable the MMU, blk_bread.
+
+    The MMU-off reply payload copies stage-2 code into the LK text padding at
+    0xf493c980 (RO+X at EL1), cleans caches, re-enables the MMU via the
+    MMU_ENABLE gadget (0xf481db4c) and jumps to it.  Stage-2 sends
+    "S2ALIVE!", SCTLR_EL1, TTBR0_EL1, TCR_EL1 over USB TX, calls
+    blk_bread(0xc5400000, 0, 0x14000, 0x200) and then sends the status plus
+    four qwords of the buffer.
+
+    Read-only: no flash write, no OTP, no fuse.
+    """
+    session = Session(port, trace)
+    session.handshake()
+    stage2 = payloads.stage2_block_probe()
+    payload = payloads.text_stage_payload(stage2)
+    print(f"[s2] stage2 {len(stage2)}B at {payloads.TEXT_STAGE2_ADDR:#x}; "
+          f"writer payload {len(payload)}B", flush=True)
+
+    ctx = session.build_context(MMU_DISABLE, LDP_BR_X2, LDP_BR_X2,
+                                STACK_ADDR, CLEAN_DCACHE, SPSR_EL1H_MASKED)
+    stack = struct.pack("<QQ", 0, OUT_BASE) + bytes(0x10)
+    session.enter_compressed()
+    cursor = 0
+    for addr, data in ((OUT_BASE, payload),
+                       (CTX_ADDR, ctx),
+                       (STACK_ADDR, stack),
+                       (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])):
+        cursor = session.write_mem(cursor, addr, data)
+    session.reset_cursor()
+    print(f"[s2] arm {TX_TRAMPOLINE:#x} <- {CONTEXT_RESTORE:#x}", flush=True)
+    try:
+        reply = session.write_mem(0, TX_TRAMPOLINE,
+                                  struct.pack("<Q", CONTEXT_RESTORE), raw=True)
+        print(f"[s2] arm reply {reply.hex(' ')}", flush=True)
+    except Exception as exc:
+        print(f"[s2] arm transport ended: {type(exc).__name__}: {exc}",
+              flush=True)
+        return 1
+
+    # Reopen the COM port without a handshake (the LOKE session is alive).
+    try:
+        session.d.port.close()
+    except Exception:
+        pass
+    trig = SerialDev(port)
+    frames = []
+    attempts = 0
+    while len(frames) < 9:
+        if not frames:
+            try:
+                trig.out(pkt(102, 0), timeout=5000)
+            except Exception as exc:
+                print(f"[s2] trigger write failed: {type(exc).__name__}: {exc}",
+                      flush=True)
+                break
+        try:
+            frame = trig.inp(8, timeout=15000)
+        except Exception as exc:
+            print(f"[s2] read stopped after {len(frames)} frames: "
+                  f"{type(exc).__name__}: {exc}", flush=True)
+            break
+        if not frames and frame[:4] == b"\x66\x00\x00\x00":
+            attempts += 1
+            if attempts >= 3:
+                print("[s2] hijack never fired (only normal replies)",
+                      flush=True)
+                break
+            print("[s2] normal reply first - re-triggering", flush=True)
+            continue
+        frames.append(frame)
+    for idx, frame in enumerate(frames):
+        value = int.from_bytes(frame, "little")
+        label = {0: "magic", 1: "sctlr_el1", 2: "ttbr0_el1", 3: "tcr_el1",
+                 4: "blk_bread status"}.get(idx, f"data[{idx - 5}]")
+        print(f"[s2] frame {idx} {label}: {frame.hex(' ')}  "
+              f"u64={value:#018x}", flush=True)
+    if not frames or frames[0] != b"S2ALIVE!":
+        print("[s2] FAIL - stage-2 did not report alive", flush=True)
+        return 1
+    sctlr = int.from_bytes(frames[1], "little") if len(frames) > 1 else 0
+    print(f"[s2] stage-2 alive; sctlr_el1.M={sctlr & 1} (expect 1); "
+          f"frames {len(frames)}/9", flush=True)
+    if len(frames) < 9:
+        print("[s2] incomplete - blk_bread may not have returned", flush=True)
+        return 1
+    status = int.from_bytes(frames[4], "little")
+    data = b"".join(frames[5:9])
+    print(f"[s2] blk_bread status={status:#x} data={data.hex(' ')}",
+          flush=True)
+    local = (Path(__file__).resolve().parent.parent / "firmware" /
+             "sboot.bin")
+    if local.is_file():
+        expected = local.read_bytes()[:32]
+        print(f"[s2] vs local sboot.bin head: "
+              f"{'MATCH' if data == expected else 'MISMATCH'}")
+    return 0
+
+
 def action_install_hook(port, trace=False):
     """Install a wrapper at sd0+0xc0, then trigger it with a stock UH rewrite."""
     session = Session(port, trace)
@@ -1082,6 +1181,7 @@ def main():
     smp = sub.add_parser("smp-hook")
     smp.add_argument("--resume", action="store_true",
                      help="attach to a live session without ODIN/LOKE")
+    sub.add_parser("text-blk-probe")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1136,6 +1236,8 @@ def main():
             return action_install_hook(args.port, args.trace)
         if args.cmd == "smp-hook":
             return action_smp_hook(args.port, args.trace, args.resume)
+        if args.cmd == "text-blk-probe":
+            return action_text_blk_probe(args.port, args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
