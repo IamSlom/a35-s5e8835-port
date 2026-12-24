@@ -684,10 +684,18 @@ def action_mmu_signal(port, trace=False, unmasked=False):
     return 1
 
 
-def action_dump(port, addr, length, trace=False):
-    """Dump LK memory in 8-byte TX chunks (read-only)."""
+def _validate_dump(addr, length):
     if length % 8 or length > 0x400:
         raise SystemExit("length must be a multiple of 8, max 0x400")
+
+
+def action_dump(port, addr, length, trace=False):
+    """Dump LK memory in 8-byte TX chunks (read-only).
+
+    Kept for the libusb transport; the COM-port flow is dump-arm + dump-trigger
+    (the hijack only fires on a command from a fresh process).
+    """
+    _validate_dump(addr, length)
     session = Session(port, trace)
     session.handshake()
     code = payloads.asm(payloads.mem_dump(addr, length // 8))
@@ -712,6 +720,44 @@ def action_dump(port, addr, length, trace=False):
             break
     for off in range(0, len(data), 16):
         print(f"  {addr + off:#010x}: {data[off:off + 16].hex(' ')}")
+    return 0
+
+
+def action_dump_arm(port, addr, length, trace=False):
+    """Stage a memory dump payload and arm it; run dump-trigger afterwards."""
+    _validate_dump(addr, length)
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.asm(payloads.mem_dump(addr, length // 8))
+    print(f"[dump] {length:#x} bytes from {addr:#x}, payload {len(code)} bytes",
+          flush=True)
+    session.boot_payload(code)
+    print("[dump] armed - run: a35_exec.py dump-trigger", flush=True)
+    return 0
+
+
+def action_dump_trigger(port, addr, length, trace=False):
+    """Trigger the armed dump in a fresh process and print the frames."""
+    _validate_dump(addr, length)
+    s = SerialDev(port)
+    s.out(pkt(102, 0), timeout=5000)
+    data = bytearray()
+    for _ in range(length // 8 + 4):
+        try:
+            frame = s.inp(8, timeout=6000)
+        except Exception as exc:
+            print(f"[dump] stopped at {len(data):#x}: {type(exc).__name__}")
+            break
+        if not data and frame[:4] == b"\x66\x00\x00\x00":
+            continue
+        data += frame
+        if len(data) >= length:
+            break
+    for off in range(0, len(data), 16):
+        print(f"  {addr + off:#010x}: {data[off:off + 16].hex(' ')}")
+    if len(data) != length:
+        print(f"[dump] got {len(data):#x}/{length:#x} bytes")
+        return 1
     return 0
 
 
@@ -982,6 +1028,10 @@ def main():
     dumpw = sub.add_parser("dump")
     dumpw.add_argument("addr", type=lambda v: int(v, 0))
     dumpw.add_argument("length", type=lambda v: int(v, 0))
+    for name in ("dump-arm", "dump-trigger"):
+        dw = sub.add_parser(name)
+        dw.add_argument("addr", type=lambda v: int(v, 0))
+        dw.add_argument("length", type=lambda v: int(v, 0))
     sub.add_parser("prime")
     sub.add_parser("install-hook")
     sub.add_parser("slot-names")
@@ -1027,6 +1077,11 @@ def main():
             return action_mmu_signal(args.port, args.trace, unmasked=True)
         if args.cmd == "dump":
             return action_dump(args.port, args.addr, args.length, args.trace)
+        if args.cmd == "dump-arm":
+            return action_dump_arm(args.port, args.addr, args.length, args.trace)
+        if args.cmd == "dump-trigger":
+            return action_dump_trigger(args.port, args.addr, args.length,
+                                       args.trace)
         if args.cmd == "prime":
             return action_prime(args.port, args.trace)
         if args.cmd == "install-hook":
