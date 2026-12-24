@@ -702,6 +702,218 @@ sf_loop:
     """)
 
 
+WRITE_PATTERN = bytes.fromhex(
+    "5332572d5041545445524e2d30303031"  # "S2W-PATTERN-0001"
+    "21436587a9cbed0f1032547698badcfe")
+
+
+def _imm64(reg, value):
+    """movz/movk sequence for an arbitrary 64-bit constant."""
+    lines = [f"    movz {reg}, #{value & 0xffff:#x}"]
+    for shift in (16, 32, 48):
+        chunk = (value >> shift) & 0xffff
+        if chunk:
+            lines.append(f"    movk {reg}, #{chunk:#x}, lsl #{shift}")
+    return "\n".join(lines)
+
+
+def stage2_write_probe(buf=0xC5400000, buf2=0xC5410000, save=0xC5420000,
+                       buf3=0xC5430000, dev=0, start=0x11D580, count=1,
+                       tx_fn=0xF480FE9C, blk_bread=0xF4847BA0,
+                       blk_bwrite=0xF4847D9C):
+    """MMU-on stage-2: blk_bwrite -> blk_bread -> compare -> restore.
+
+    Writes one 512-byte sector of WRITE_PATTERN (rest of the sector 0xA5) to a
+    disposable partition, reads it back, compares the first 32 bytes, then
+    writes back the saved original sector and reads it once to confirm restore.
+
+    16 x 8-byte TX frames at sp=0xe00ffe00:
+      0    "S2WRITE!"
+      1    blk_bread status (original sector)
+      2..5 original sector[0:32]
+      6    blk_bwrite status (pattern)
+      7    blk_bread status (readback)
+      8..11 readback[0:32]
+      12   blk_bwrite status (restore)
+      13   blk_bread status (after restore)
+      14   after-restore sector[0:8]
+      15   match flag (1 iff readback[:32] == WRITE_PATTERN)
+
+    Finally spins (DAIF masked).
+    """
+    pats = [int.from_bytes(WRITE_PATTERN[i:i + 8], "little")
+            for i in range(0, 32, 8)]
+    compare = []
+    for offset, value in zip((0, 8, 0x10, 0x18), pats):
+        compare.append(_imm64("x11", value))
+        compare.append(f"    ldr x10, [x20, #{offset}]")
+        compare.append("    cmp x10, x11")
+        compare.append("    cset x12, eq")
+        compare.append("    and w22, w22, w12")
+
+    return BTI_JC + asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x19', 0x2145544952573253)}
+    str x19, [sp, #0x00]
+
+    // 1. read original sector into buf, invalidate, save 0x200 bytes
+    {_imm64('x0', buf)}
+    mov w1, #{dev}
+    {_imm64('x2', start)}
+    mov w3, #{count}
+    {_imm64('x9', blk_bread)}
+    blr x9
+    str w0, [sp, #0x08]
+    str wzr, [sp, #0x0c]
+    {_imm64('x20', buf)}
+    {_imm64('x21', buf + 0x200)}
+    bl ivac_range
+    {_imm64('x20', buf)}
+    {_imm64('x21', save)}
+    mov w22, #0x200
+copy_save:
+    ldr x10, [x20], #8
+    str x10, [x21], #8
+    subs w22, w22, #8
+    b.ne copy_save
+    {_imm64('x20', buf)}
+    ldr x10, [x20]
+    str x10, [sp, #0x10]
+    ldr x10, [x20, #8]
+    str x10, [sp, #0x18]
+    ldr x10, [x20, #0x10]
+    str x10, [sp, #0x20]
+    ldr x10, [x20, #0x18]
+    str x10, [sp, #0x28]
+
+    // 2. build pattern in buf (0xA5 filler + 32-byte pattern), clean
+    {_imm64('x20', buf)}
+    {_imm64('x21', buf + 0x200)}
+    movz x10, #0xa5a5
+    movk x10, #0xa5a5, lsl #16
+    movk x10, #0xa5a5, lsl #32
+    movk x10, #0xa5a5, lsl #48
+fill_buf:
+    str x10, [x20], #8
+    cmp x20, x21
+    b.lo fill_buf
+    {_imm64('x20', buf)}
+{_imm64('x10', pats[0])}
+    str x10, [x20]
+{_imm64('x10', pats[1])}
+    str x10, [x20, #8]
+{_imm64('x10', pats[2])}
+    str x10, [x20, #0x10]
+{_imm64('x10', pats[3])}
+    str x10, [x20, #0x18]
+    {_imm64('x20', buf)}
+    {_imm64('x21', buf + 0x200)}
+    bl civac_range
+
+    // 3. blk_bwrite(buf, dev, start, count)
+    {_imm64('x0', buf)}
+    mov w1, #{dev}
+    {_imm64('x2', start)}
+    mov w3, #{count}
+    {_imm64('x9', blk_bwrite)}
+    blr x9
+    str w0, [sp, #0x30]
+    str wzr, [sp, #0x34]
+
+    // 4. read back into buf2, invalidate, frame + compare
+    {_imm64('x0', buf2)}
+    mov w1, #{dev}
+    {_imm64('x2', start)}
+    mov w3, #{count}
+    {_imm64('x9', blk_bread)}
+    blr x9
+    str w0, [sp, #0x38]
+    str wzr, [sp, #0x3c]
+    {_imm64('x20', buf2)}
+    {_imm64('x21', buf2 + 0x200)}
+    bl ivac_range
+    {_imm64('x20', buf2)}
+    ldr x10, [x20]
+    str x10, [sp, #0x40]
+    ldr x10, [x20, #8]
+    str x10, [sp, #0x48]
+    ldr x10, [x20, #0x10]
+    str x10, [sp, #0x50]
+    ldr x10, [x20, #0x18]
+    str x10, [sp, #0x58]
+    mov w22, #1
+{chr(10).join(compare)}
+    str w22, [sp, #0x78]
+
+    // 5. restore original sector from save, then verify once
+    {_imm64('x20', save)}
+    {_imm64('x21', save + 0x200)}
+    bl civac_range
+    {_imm64('x0', save)}
+    mov w1, #{dev}
+    {_imm64('x2', start)}
+    mov w3, #{count}
+    {_imm64('x9', blk_bwrite)}
+    blr x9
+    str w0, [sp, #0x60]
+    str wzr, [sp, #0x64]
+    {_imm64('x0', buf3)}
+    mov w1, #{dev}
+    {_imm64('x2', start)}
+    mov w3, #{count}
+    {_imm64('x9', blk_bread)}
+    blr x9
+    str w0, [sp, #0x68]
+    str wzr, [sp, #0x6c]
+    {_imm64('x20', buf3)}
+    {_imm64('x21', buf3 + 0x200)}
+    bl ivac_range
+    {_imm64('x20', buf3)}
+    ldr x10, [x20]
+    str x10, [sp, #0x70]
+
+    // 6. clean the 16-frame block and send it
+    mov x20, sp
+    add x21, sp, #0x80
+    bl civac_range
+    mov x22, sp
+    mov w23, #16
+    bl send_frames
+spin:
+    b spin
+
+civac_range:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo civac_range
+    dsb sy
+    ret
+ivac_range:
+    dc ivac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo ivac_range
+    dsb sy
+    ret
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """)
+
+
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
                        blob_off=0x400):
     """MMU-off reply payload: copy `stage2` into LK text, clean caches, enable

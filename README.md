@@ -65,7 +65,7 @@ on the device, zeros in the shipped tar). `ro.boot.bootloader` reports
 
 | Item | Type | Status |
 |---|---|---|
-| Stage-2 `blk_bwrite` on a disposable partition + readback | build | next step (MMU-on `blk_bread` is proven) |
+| Stage-2 `blk_bwrite` on a disposable partition + readback | build | built + Unicorn PASS (`tools/emu_stage2_write.py`); pending hardware (`text-write-probe`) |
 | Flash phase inside the proven MMU-on context | build | pending (required before any fuse) |
 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | unknown |
 | BL0 accepting the re-signed chain | **irreversible** | unknown |

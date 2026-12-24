@@ -323,28 +323,35 @@ address.
 
 1. **Phone state: wedged in stage-2's `spin` loop** (DAIF masked, no answer on
    COM5). Power-cycle / reboot into Download Mode before the next run.
-2. **Build + emulate the stage-2 block-write probe** (next step):
-   - `blk_bwrite` on a **disposable, non-CACHE** partition (e.g. `UL_KEYS`
-     scratch or another harmless scratch; never CACHE, never bootloader/boot),
-     small count (1 sector), then `blk_bread` back and compare;
-   - design it as a general stage-2 "run this op list" blob (probe ABI), so the
-     same text-padding route can carry the flash phase later.
-   - The `text-blk-probe` host action now polls up to 40 x 0.5 s after arming;
-     keep that polling for all future runs (3 immediate triggers missed).
+2. **Run the built + emulated stage-2 block-write probe**:
+   `& $py tools\a35_exec.py --port COM5 text-write-probe`
+   - `payloads.stage2_write_probe()` (880 B) reads the original sector of a
+     disposable PIT partition (default `fmp_selftest`, lun 0, PIT start 146096
+     blocks of 0x1000 -> sector `0x11D580`), saves 512 bytes, writes
+     `WRITE_PATTERN` + `0xA5` filler with `blk_bwrite`, reads it back with
+     `blk_bread`, compares, then restores the original 512 bytes and verifies.
+     16 x 8-byte frames starting with `"S2WRITE!"`.
+   - Host derives `sector = start * 8` from the runtime PIT, refuses blocks<1
+     or lun!=0; never writes CACHE or bootloader. Uses `_stage_and_stream`
+     (40 x 0.5 s polling after arming).
+   - `tools/emu_stage2_write.py` -> PASS (text copy, 16 frames, 5 block calls,
+     pattern/filler, match=1, full 512-byte restore).
+   - Stage-2 spins at the end -> reboot into Download Mode afterwards.
 3. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2 with a
    `pacibsp` prologue and `bti` landing pad) so the flash phase can also run
    in the real download worker thread if the reply-context route is not enough
    for long writes.
-4. Only after block write/readback is proven: design the flash phase and armed
-   fuse run (still blocked on the sacrificial-device decision and the
-   unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
+4. Only after block write/readback is proven on hardware: design the flash
+   phase and armed fuse run (still blocked on the sacrificial-device decision
+   and the unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
    `fuse_client.py --armed` must keep refusing until then.
 
 ## 8. Files
 
 | File | Role |
 |---|---|
-| `tools/a35_exec.py` | `text-blk-probe`, `smp-hook [--resume]`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger`, `read` |
-| `tools/payloads.py` | `stage2_block_probe`, `text_stage_payload`, `smp_marker_wrapper`, `mem_dump`, `scan_keys` |
+| `tools/a35_exec.py` | `text-blk-probe`, `text-write-probe`, `smp-hook [--resume]`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger`, `read` |
+| `tools/payloads.py` | `stage2_block_probe`, `stage2_write_probe`, `text_stage_payload`, `smp_marker_wrapper`, `mem_dump`, `scan_keys` |
 | `tools/emu_smp.py` | Unicorn check of the SMP wrapper (PASS) |
 | `tools/emu_stage2.py` | Unicorn check of the text writer + stage-2 block probe (PASS) |
+| `tools/emu_stage2_write.py` | Unicorn check of the text writer + stage-2 write/readback/restore probe (PASS) |

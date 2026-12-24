@@ -86,20 +86,30 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
 loop with DAIF masked; COM5 no longer answers). A normal reboot/power-cycle
 into Odin/Download Mode gives a fresh one-shot handshake.
 
-**2. Build the next stage-2: block-write probe (NOT yet written).**
-- `blk_bwrite` is at `0xf4847d9c` (profile `block_io.blk_bwrite`); confirm its
-  argument order by disassembling the wrapper (mirror of `blk_bread(0xf4847ba0)`:
-  `blk_bread(buf, dev, start, count)` where `dev` is passed to the device
-  lookup `0xf4847a0c` and `start`/`count` are 512-byte sectors; dev=0, start
-  `0x14000` = BOOTLOADER verified by the read probe).
-- Write **1 sector** of a known pattern to a **disposable, non-CACHE**
-  partition (UL_KEYS scratch is the default safe candidate; get its PIT start
-  in the same session via `session.part(b"UL_KEYS")` or from `pit_info.py`),
-  then `blk_bread` it back into a second buffer, invalidate, compare, and send
-  frames: magic, write status, read status, readback[0:32].
-- Validate with a new `tools/emu_stage2.py` case (stub `blk_bwrite` to fill the
-  readback stub) before touching the phone.
-- Keep the 0.5 s polling retry in the host action.
+**2. Run the block-write probe (built + emulated, NOT yet on hardware).**
+- `blk_bwrite` (`0xf4847d9c`) is a structural mirror of `blk_bread`
+  (`0xf4847ba0`): `(buf, dev, start, count)` with vtable slot `+0xb0` vs
+  `+0xa8`, same device lookup `0xf4847a0c`, `start`/`count` in 512-byte
+  sectors.
+- `payloads.stage2_write_probe()` (880 B, embedded at `payload+0x400`,
+  total writer payload 1904 B) reads the original sector, saves 512 bytes,
+  writes `WRITE_PATTERN` + `0xA5` filler, reads back and compares, then
+  restores the original 512 bytes and verifies the restore. 16 x 8-byte
+  frames starting with `S2WRITE!`.
+- Safe target: `fmp_selftest` (lun 0, PIT start 146096 blocks of 0x1000,
+  blocks=1 -> sector `0x11D580`, 8 sectors available). The host action
+  derives `sector = start * 8` from the **runtime PIT** and refuses if
+  blocks < 1 or lun != 0. Never CACHE or bootloader.
+- `tools/emu_stage2_write.py` -> **PASS** (text copy, 16 frames, 5 block
+  calls, pattern/filler, match=1, full 512-byte restore).
+- Exact command after reboot into Download Mode (COM5):
+  ```powershell
+  $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
+  $env:PYTHONPATH = (Resolve-Path 'tools').Path
+  & $py tools\a35_exec.py --port COM5 text-write-probe
+  ```
+  It uses the shared `_stage_and_stream` helper (40 x 0.5 s polling).
+  Stage-2 spins at the end -> reboot into Download Mode afterwards.
 
 **3. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text
 stage-2) for the real download worker thread if needed by the flash phase.
