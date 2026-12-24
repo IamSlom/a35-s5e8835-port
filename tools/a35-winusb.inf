@@ -25,6 +25,3 @@ AddReg = HW_AddReg
 [HW_AddReg]
 HKR,,DeviceInterfaceGUIDs,0x10000,"{9f543223-cede-4fa3-bb37-0f8e6a3d5c11}"
 
-[Strings]
-Prov = "OpenCode"
-Device = "Samsung Exynos Download Mode (WinUSB)"
