@@ -143,8 +143,19 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   ops_done=7, target restored; foundation for the real flash phase.
 - Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
 
-**4. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text
-stage-2) for the real download worker thread if needed by the flash phase.
+**4. Text-resident SMP worker wrapper (item 3) built + emulated.**
+- `payloads.smp_text_wrapper_code()` = 64 B at `0xf493c980`: `bti jc`
+  landing pad + `pacibsp`/`autibsp`/`ret` around the getter body (marker
+  `0x1337c0de` + sctlr/daif/currentel at `0xf4f00400`, returns
+  `ldr w0,[x0,#0x28]`).
+- `payloads.text_smp_install_payload()` (MMU-off writer, 1316 B total):
+  copies wrapper to `0xf493c980` + MMU-on verifier (228 B) to
+  `0xf493ca00`, patches `[0xf4f00690] = 0xf493c980`, cleans text/slot
+  caches, flushes I-cache/TLB, re-enables MMU with `x30 = 0xf493ca00`.
+- `a35_exec.py smp-text-hook [--resume]` verifies the worker ABI via
+  `blr x9` (x0 = dummy job with [job+0x28]=0x1234) and streams 7 frames:
+  `"SMPTEXT!"`, marker, sctlr, daif, currentel, w0=0x1234, slot.
+- `tools/emu_smp_text.py` -> **PASS**. Hardware run pending reboot.
 
 ## Already-verified `text-blk-probe` output (for reference)
 

@@ -1143,6 +1143,45 @@ def action_text_flash_test(port, trace=False, part_name=b"fmp_selftest",
     return 0 if ok else 1
 
 
+def action_smp_text_hook(port, trace=False, resume=False):
+    """Install text-resident SMP getter wrapper and verify it MMU-on.
+
+    The MMU-off writer copies a BTI+PAC wrapper (64 B) into LK text at
+    0xf493c980, patches [0xf4f00690] to it, flushes caches, re-enables the
+    MMU and runs a verifier (0xf493ca00) that calls the wrapper with the
+    worker ABI (x0 = job ptr, w1 = 0) and streams 7 frames:
+      "SMPTEXT!", marker, SCTLR_EL1, DAIF, CurrentEL, w0 (0x1234), slot.
+    RAM-only and reversible by reboot; no OTP, no fuse.
+    """
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    wrapper = payloads.smp_text_wrapper_code()
+    stage2 = payloads.smp_text_verify_stage2()
+    payload = payloads.text_smp_install_payload(wrapper, stage2)
+    print(f"[smpt] wrapper {len(wrapper)}B @ {payloads.SMP_TEXT_DEST:#x}, "
+          f"verifier {len(stage2)}B @ {payloads.SMP_TEXT_VERIFY_ADDR:#x}, "
+          f"slot {payloads.SMP_GETTER_SLOT:#x}", flush=True)
+    frames = _stage_and_stream(session, payload, 7, tag="[smpt]")
+    values = [int.from_bytes(f, "little") for f in frames]
+    magic = int.from_bytes(b"SMPTEXT!", "little")
+    for idx, value in enumerate(values):
+        extra = (f" {value.to_bytes(8, 'little')!r}" if idx == 0 else "")
+        print(f"[smpt] frame {idx}: {value:#018x}{extra}", flush=True)
+    ok = (values[:1] == [magic] and len(values) == 7
+          and values[1] == 0x1337C0DE and values[5] == 0x1234
+          and values[6] == payloads.SMP_TEXT_DEST)
+    print(f"[smpt] {'PASS - text-resident SMP wrapper verified MMU-on' if ok else 'FAIL'}"
+          f" ({len(values)}/7 frames)", flush=True)
+    return 0 if ok else 1
+
+
 def action_install_hook(port, trace=False):
     """Install a wrapper at sd0+0xc0, then trigger it with a stock UH rewrite."""
     session = Session(port, trace)
@@ -1364,6 +1403,9 @@ def main():
                     help="disposable 1-block PIT partition (default fmp_selftest)")
     ft.add_argument("--resume", action="store_true",
                     help="attach to a live LOKE session without handshake")
+    smpt = sub.add_parser("smp-text-hook")
+    smpt.add_argument("--resume", action="store_true",
+                      help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1426,6 +1468,8 @@ def main():
         if args.cmd == "text-flash-test":
             return action_text_flash_test(args.port, args.trace,
                                           args.part.encode(), args.resume)
+        if args.cmd == "smp-text-hook":
+            return action_smp_text_hook(args.port, args.trace, args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

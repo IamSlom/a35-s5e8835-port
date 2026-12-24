@@ -360,10 +360,17 @@ address.
    0x200-byte writes → restore → read-only compare on `fmp_selftest` (20
    frames); hardware run pending reboot. This is the foundation for the real
    flash phase (same engine, different op tables / image buffers).
-4. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2 with a
-   `pacibsp` prologue and `bti` landing pad) so the flash phase can also run
-   in the real download worker thread if the reply-context route is not enough
-   for long writes.
+4. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2):
+   built + emulated (`tools/emu_smp_text.py` PASS).
+   - `smp_text_wrapper_code()` (64 B at `0xf493c980`): `bti jc` + `pacibsp`/
+     `autibsp`/`ret` around the getter body (`ldr w0,[x0,#0x28]`), writes
+     marker `0x1337c0de` + sctlr/daif/currentel to `0xf4f00400`.
+   - `text_smp_install_payload()` (MMU-off writer): copies wrapper to text,
+     patches `[0xf4f00690]`, flushes caches/TLB, re-enables MMU into a
+     228 B MMU-on verifier at `0xf493ca00` that calls the wrapper with the
+     worker ABI (`blr x9`, x0 = job, w1 = 0) and sends 7 frames
+     (`"SMPTEXT!"`, marker, sctlr, daif, currentel, w0=0x1234, slot).
+   - Host: `a35_exec.py smp-text-hook [--resume]`; hardware run pending.
 4. Only after block write/readback is proven on hardware: design the flash
    phase and armed fuse run (still blocked on the sacrificial-device decision
    and the unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
@@ -379,3 +386,4 @@ address.
 | `tools/emu_stage2.py` | Unicorn check of the text writer + stage-2 block probe (PASS) |
 | `tools/emu_stage2_write.py` | Unicorn check of the text writer + stage-2 write/readback/restore probe (PASS) |
 | `tools/emu_flash_engine.py` | Unicorn check of the text writer + RAM-op-table flash engine (PASS) |
+| `tools/emu_smp_text.py` | Unicorn check of the text-resident SMP getter wrapper + install payload (PASS) |
