@@ -169,7 +169,6 @@ tools/emu_*.py             13 Unicorn self-tests (all PASS), including:
                            emu_flash_errors.py  fail-closed abort (6 injections)
                            emu_preflight_failclosed.py  live identity gate
                            emu_otp_abi.py       SMC ABI + 6 mocked-EL3 hypotheses
-tools/sign_bl.py etc.      see the upstream SVE-2026-3546 checkout
 ```
 
 ## Environment used
