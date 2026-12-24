@@ -288,6 +288,25 @@ so reboot into Download Mode afterwards.
 pointers) and prints `((pattern_index+1)<<32)|address` hits plus an end marker
 `0xffffffffffffffff`.
 
+### 8.4 LK MMU map (2026-12-24)
+
+Built by `0xf4821ca8` (secondary: `0xf4821e54`, same tables at `0xf49f2000`;
+`TCR=0x11b51c351c`, `MAIR=0xff44`, `SCTLR_EL1 |= 4`). Region table at
+`0xf49c9758` (11 x 0x28 `{start,end,paddr,flags,name}`); flags `0x745` =
+RW normal mem, bit 53 (`0x20000000000000`) = PXN, bit 54 = UXN; `|0x80` = RO.
+Resulting EL1 permissions:
+
+| range | perms |
+|---|---|
+| `0xf4800000..0xf4944c28` | RO + executable (LK text) |
+| `0xf4944c28..0xf49c27b8` | RO, PXN |
+| `0xf49c27b8..0xf49f2000` | RW, PXN |
+| `0xf49f2000..0xf4a33000` | RO, PXN (page tables) |
+| `0xf4a33000..0xf6000000` | RW, PXN (incl. BSS `0xf4f00000` and `0xf4ce2000`) |
+
+There is no writable+executable page: the code cave `0xf4ce2000` faults on
+`blr` from the SMP worker (first Strategy C hardware run reset the phone).
+
 ## 9. Useful LK helpers
 
 | Helper | Address |

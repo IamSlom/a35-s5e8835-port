@@ -34,8 +34,13 @@ def main():
     mu.emu_start(0x1000, 0xDEAD, count=100)
     got = mu.reg_read(UC_ARM64_REG_W0)
     marker = int.from_bytes(mu.mem_read(MARKER, 4), "little")
-    print(f"code={len(code)}B marker={marker:#x} w0={got:#x}")
-    ok = marker == 0x1337C0DE and got == 0x1234
+    sctlr = int.from_bytes(mu.mem_read(MARKER + 8, 8), "little")
+    daif = int.from_bytes(mu.mem_read(MARKER + 0x10, 8), "little")
+    currentel = int.from_bytes(mu.mem_read(MARKER + 0x18, 8), "little")
+    print(f"code={len(code)}B marker={marker:#x} w0={got:#x} "
+          f"sctlr={sctlr:#x} daif={daif:#x} currentel={currentel:#x}")
+    ok = (marker == 0x1337C0DE and got == 0x1234
+          and (currentel & 0xC) == 4)  # CurrentEL = EL1
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

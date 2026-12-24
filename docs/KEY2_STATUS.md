@@ -28,7 +28,7 @@
 | LK memory dump channel | payload reads LK memory and streams it over USB in 8-byte chunks; the COM flow is `dump-arm` + `dump-trigger` (fresh process, trigger sent once) |
 | ST2 verification key location | **not in LK RAM**: runtime scan of all BSS for BE `x`, LE-limb `x`, BE `y` returned no hits -> keys live in EL3 -> Strategy B impossible |
 | v3 SMP worker dispatch table | runtime dump of `0xf4f00620..0xf4f00698` (2026-12-24); callbacks at `0xf4f00670..0xf4f00690` are writable BSS pointers used in ordinary download sessions (`A35_STRATEGY_C_SMP.md`) |
-| Strategy C hook | wrapper at `0xf4ce2000` + `smp-hook` action + Unicorn check built; **first hardware run pending reboot** |
+| Strategy C hook | wrapper at `0xf4ce2000` + `smp-hook` (`--resume` attaches without handshake) + Unicorn PASS (`tools/emu_smp.py`). **First hardware run (2026-12-24): trigger transfer completed, then phone reset -> cave `0xf4ce2000` is NX under LK's MMU** (only text `0xf4800000..0xf4944c28` is EL1-executable, and it is RO; everything >= `0xf4a33000` is RW+PXN). Next: put the hook in text or clear PXN in the PTE (`A35_STRATEGY_C_SMP.md` sections 4-5) |
 | Fresh key set + HMAC triangle | generated locally (`a35-port/keys-test`), BL re-signed with it, `check ok: True` against our own public keys, `HMAC(KEY2, st1_pub[:136])[:32] == fld` footer |
 | Re-signed BL produced offline | `BL_..._RESIGNED.tar.md5` (test keys, do not flash) |
 | Stock BL + PIT archived | `a35-port/firmware/` |
@@ -37,7 +37,7 @@
 
 | # | Item | Type | What exactly |
 |---|---|---|---|
-| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. **Open:** the flash phase needs an MMU-on execution context. Strategy C hook found (`A35_STRATEGY_C_SMP.md`): hijack `[0xf4f00690]` -> wrapper in `CODE_CAVE`, run `smp-hook` + `read 0xf4f00400 4` after reboot to confirm, then block I/O from the worker context. |
+| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. **Open:** the flash phase needs an MMU-on execution context. Strategy C hook surface found (`A35_STRATEGY_C_SMP.md`): hijack `[0xf4f00690]`. Hardware run 2026-12-24 proved the hook fires but the cave `0xf4ce2000` is NX (LK MMU: only text `0xf4800000..0xf4944c28` is EL1-executable and RO). Next: text-writability probe / PTE PXN clear / existing-text redirect, then block I/O from the worker context. |
 | 2 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | Unknown on s5e8835. EL3 may reject the write, or a non-zero return may not mean "nothing happened". Only one real attempt exists (M35) and it bricked the device. |
 | 3 | BL0 accepting the re-signed `fld.bin` | **irreversible** | Unknown. After the fuse, BL0 verifies `fld.bin` with KEY2; if our ST1 HMAC/signature chain is wrong the phone cannot boot and Download Mode is gone. |
 | 4 | Recovery path (EUB/test points) | planning | No reliable path is known for A35. Without one, any post-fuse failure is a hard brick. |

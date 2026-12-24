@@ -101,8 +101,11 @@ writable BSS at `0xf4f00670..0xf4f00698` (plain, unsigned). Worker loop calls
 them at `0xf48c0b04`, `0xf48c0740`, `0xf48c0750`, `0xf48c0808`. The plan:
 overwrite `[0xf4f00690]` (the getter `0xf4864b4c`) with a wrapper at
 `0xf4ce2000`, trigger a download transfer, and prove execution with a marker.
-Wrapper and `smp-hook` action are built and emulated; hardware run pending.
-Details: `A35_STRATEGY_C_SMP.md`.
+Wrapper and `smp-hook` action are built and emulated; first hardware run
+(2026-12-24) completed the trigger transfer and then reset the phone: the cave
+`0xf4ce2000` is **NX** under LK's MMU (only text `0xf4800000..0xf4944c28` is
+EL1-executable, and it is RO). Next step is getting the wrapper into
+executable memory (text or PTE PXN clear). Details: `A35_STRATEGY_C_SMP.md`.
 
 **Recommendation: Strategy C** (the only route left; Strategy B is dead).
 

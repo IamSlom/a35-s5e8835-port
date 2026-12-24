@@ -380,7 +380,8 @@ def smp_marker_wrapper(marker_addr=0xF4F00400, value=0x1337C0DE):
     """Drop-in replacement for the SMP worker getter 0xf4864b4c.
 
     Writes `value` to `marker_addr` (EL1, SMP worker thread context), then
-    returns the same value as the original getter: ldr w0, [x0, #0x28].
+    records SCTLR_EL1 (+8), DAIF (+0x10) and CurrentEL (+0x18), then returns
+    the same value as the original getter: ldr w0, [x0, #0x28].
     """
     lo = value & 0xFFFF
     hi = (value >> 16) & 0xFFFF
@@ -390,6 +391,12 @@ def smp_marker_wrapper(marker_addr=0xF4F00400, value=0x1337C0DE):
     movz w10, #{lo:#x}
     movk w10, #{hi:#x}, lsl #16
     str w10, [x9]
+    mrs x11, sctlr_el1
+    str x11, [x9, #8]
+    mrs x11, daif
+    str x11, [x9, #0x10]
+    mrs x11, currentel
+    str x11, [x9, #0x18]
     ldr w0, [x0, #0x28]
     ret
     """

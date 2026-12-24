@@ -1,6 +1,7 @@
 # Strategy C - in-thread execution via the v3 SMP parallel-download worker
 
-Status: **hook designed and emulated; first hardware run pending** (2026-12-24).
+Status: **hook surface proven reachable; first hardware run faulted because the
+cave is NX under LK's MMU** (2026-12-24).
 Everything here is reversible: only LK RAM is written. No OTP, no fuse, no flash.
 
 ## 1. Why this matters
@@ -34,9 +35,6 @@ Reached from the normal Odin download handler:
 
 ### 2.1 Runtime state (dumped 2026-12-24 from `0xf4f00560..0xf4f00660`)
 
-The structure built by `parallel_download_init` (`0xf4864e20`) and copied into
-the global block starting at `0xf4f00648` by `v3_smp_register`:
-
 | Address | Value | Meaning |
 |---|---|---|
 | `0xf4f00620` | `4` | worker count (`w19` = cpus) |
@@ -57,9 +55,8 @@ the global block starting at `0xf4f00648` by `v3_smp_register`:
 | `0xf4f00690` | `0xf4864b4c` | job getter (`[x0+0x28]`) |
 | `0xf4f00698` | `0xf52901c0` | buffer/queue ptr |
 
-Older capture at `0xf4f00660` and `0xf4f00780` (`A35_PROTOCOL_MAP.md` section
-8.2/8.3) shows the same table and the unrelated v3 callback block at
-`0xf4f00790` (`0xf4864ca8` is the trivial getter that was examined earlier).
+Also `0xf4f007a0` = current job pointer (job struct, non-null during a
+transfer), `0xf4f007b0` = job arg.
 
 ### 2.2 Worker loop callback sites
 
@@ -81,12 +78,9 @@ Targets:
 - `0xf4864ce0`: validation; returns non-zero -> worker logs an error and spins
 - `0xf4864d98`: loop calling `0xf48c05ec` and `0xf48c0420` (queue wait)
 
-`0xf4f00690` was chosen for the first hook because its replacement is trivial:
-return `[x0 + 0x28]` and write a marker.
+## 3. The hook (built, emulated, first hardware run done)
 
-## 3. The hook
-
-Wrapper at `CODE_CAVE = 0xf4ce2000` (`payloads.smp_marker_wrapper`):
+Wrapper at `CODE_CAVE = 0xf4ce2000` (`payloads.smp_marker_wrapper`), 52 bytes:
 
 ```
 movz x9, #0x0400
@@ -94,59 +88,172 @@ movk x9, #0xf4f0, lsl #16      ; x9 = 0xf4f00400 (marker)
 movz w10, #0xc0de
 movk w10, #0x1337, lsl #16     ; w10 = 0x1337c0de
 str w10, [x9]                  ; EL1 marker write
+mrs x11, sctlr_el1  ; str x11, [x9, #8]
+mrs x11, daif       ; str x11, [x9, #0x10]
+mrs x11, currentel  ; str x11, [x9, #0x18]
 ldr w0, [x0, #0x28]            ; same result as the original getter
 ret
 ```
 
-28 bytes, verified in Unicorn (`emu_smp.py`: marker `0x1337c0de`, return
-`0x1234` preserved).
+Verified in Unicorn: `tools/emu_smp.py` -> `PASS` (marker `0x1337c0de`, w0
+`0x1234`, currentel EL1). `0xf4f00400` has no static references in the image
+(checked with `adrp+add`/offset scan) and is zero in `sboot.bin`.
 
-`a35_exec.py smp-hook`:
+`a35_exec.py smp-hook [--resume]`:
 
-1. `handshake`, `enter_compressed`
-2. write the wrapper to `0xf4ce2000` (`write_mem`, walk-write primitive)
+1. `handshake` (unless `--resume`, see 3.1)
+2. `enter_compressed`, write the wrapper to `0xf4ce2000`
 3. write `0xf4ce2000` to `[0xf4f00690]`
-4. one more `write_mem` (re-write same slot) to issue a download transfer with
-   the hook active
-5. returns; then `a35_exec.py --port COM5 read 0xf4f00400 4` reads the marker
-   via the PIT-source read primitive.
+4. one more `write_mem` (big transfer) to issue a download transfer with the
+   hook active
+5. **in the same process** `read_mem(0xf4f00400, 0x20)` and print
+   marker / sctlr_el1 / daif / currentel.
 
-Expected if Strategy C works: the trigger transfer completes (getter result
-unchanged) and `read 0xf4f00400 4` prints `de c0 37 13` (little-endian
-`0x1337c0de`; the read command returns raw bytes, decode as `<I4`).
+### 3.1 Session facts (learned the hard way, 2026-12-24)
 
-Failure modes: if the cave is not executable under LK's MMU, the secondary
-core faults (primary session may survive or time out); if the pointer is hit
-while the worker is already inside, worst case is a hung worker and reboot.
-Both are cleared by a power cycle.
+- **`ODIN` -> `LOKE` handshake answers only once per Download Mode boot.**
+  A second process doing `handshake()` gets `short read 0/4` at `ODIN`.
+- **The LOKE session stays alive across processes** until reboot: a new process
+  can open the COM port and send raw commands (`102/0`, etc.) without any
+  handshake. That is why `dump-arm` + `dump-trigger` works.
+- Therefore any follow-up read must either be in the same process, or use
+  `--resume` mode (construct `Session` without handshake, `scratch=(8,0x64)`,
+  `invoke=scratch`), as `otp-state --resume` already did.
 
-## 4. Next steps
+### 3.2 First hardware run (2026-12-24, `smp-hook --resume`)
 
-1. **Hardware proof of the hook** (pending reboot): `smp-hook` then
-   `read 0xf4f00400 4`. Repeat a second time if ambiguous.
-2. **Confirm thread/MMU context**: in the hook, read `SCTLR_EL1` (x?) or
-   `CurrentEL`/`DAIF` and store them next to the marker. MMU-on is expected
-   (bit 0 of SCTLR_EL1); record IRQ mask state.
-3. **Block I/O probe from the worker**: replace the hook with a wrapper that
-   calls `blk_bread` (`0xf4847ba0`) on the BOOTLOADER partition into a DRAM
-   buffer, stores the first bytes at the marker address, then calls the
-   original getter. Same shape as `mmu-read` but in the worker context.
-   - `blk_bread(buf, dev, start, count)`; `dev = 5` opens `sd0`.
-   - If the read works, extend to `blk_bwrite` on a disposable partition
-     (CACHE is integrity-checked: do NOT write it) or directly to the BOOT
-     partition only when the flash phase is armed.
-4. **Signal safety**: keep the hook returning exactly the original getter
-   value so the parallel-download protocol stays intact unless we deliberately
-   want to abort.
-5. **Flash phase design** (only after 1-3 proven): the hook performs the
-   partition writes using the re-signed BL while the primary download session
-   stays alive; then the fuse SMC only in an armed run. The fuse itself stays
-   irreversible and blocked on the sacrificial-device decision.
+Sequence printed by the tool:
 
-## 5. Files
+```
+[smp] wrapper (52 bytes): ...
+[smp] cave 0xf4ce2000, slot 0xf4f00690 patched; triggering a download transfer
+[smp] trigger transfer completed
+[smp] marker read failed: SerialTimeoutException: Write timeout
+```
+
+Afterwards COM5 vanished; the phone had **rebooted to the
+download-failed/UL_KEYS screen** (user rebooted it back into Download Mode).
+
+Interpretation: the trigger transfer itself completed (all acks received), and
+the reboot happened right after while the next command was being written. This
+is consistent with the worker thread calling the redirected `[0xf4f00690]`
+callback, jumping to `0xf4ce2000`, and faulting there (the marker read was never
+possible because the phone was resetting).
+
+## 4. Root cause: LK's MMU map makes `0xf4ce2000` non-executable (NX)
+
+Found statically from the image on 2026-12-24 (independent of the failed run,
+explains it):
+
+- The MMU map is built at `0xf4821ca8` (called on the primary core; secondary
+  cores call `0xf4821e54`, which uses the same page tables with
+  `TTBR0_EL1/TTBR1_EL1 = 0xf49f2000`, `TCR = 0x11b51c351c`,
+  `MAIR = 0xff44`, `SCTLR_EL1 |= 4` (M bit)).
+- Region table at `0xf49c9758`: 11 descriptors of 40 bytes
+  `{start, end, paddr, flags, name}`:
+
+| # | start..end | flags | name | resulting EL1 perms |
+|---|---|---|---|---|
+| 0 | `0x0..0xbfffffff` | `0x0` | none | unmapped |
+| 1 | `0x2000000..0x23fffff` | `0x6000000000040d` | IRAM | PXN+UXN |
+| 2 | `0x10000000..0x1fffffff` | `0x6000000000040d` | SFR | PXN+UXN |
+| 3 | `0x80000000..0xf47fffff` | `0x20000000000745` | RAM | RW + PXN |
+| 4 | `0xf4800000..0xf6000000` | `0x20000000000745` | LK | split per page (below) |
+| 5 | `0xf6000000..0xfa200000` | `0x20000000000745` | RAM | RW + PXN |
+| 6 | `0xfa200000..0xfb5fffff` | `0x701` | FB | executable, device |
+| 7 | `0xfb600000..0xffffffff` | `0x20000000000745` | BMP | RW + PXN |
+| 8 | `0x91200000..0x913fffff` | `0x701` | SDN | executable, device |
+| 9 | `0xfd000000..0xfd1fffff` | `0x701` | DSS | executable, device |
+| 10 | `0x880000000..0xaffffffff` | `0x20000000000745` | RAM | RW + PXN |
+
+- `0x745` = page/block valid + AttrIdx normal memory + AP[1] (RW) + SH=3 + AF.
+  Bit 53 (`0x20000000000000`) = **PXN** (privileged execute-never). Bit 54
+  (`0x40000000000000`) = UXN.
+- Inside the "LK" region the mapper splits at `0xf4944c28`, `0xf49c27b8`,
+  `0xf49f2000`, `0xf4a33000`:
+
+| range | descriptor | perms |
+|---|---|---|
+| `0xf4800000..0xf4944c28` | `flags\|0x80` with PXN **cleared** (`x2`) | **RO, executable at EL1** (LK text) |
+| `0xf4944c28..0xf49c27b8` | `flags\|0x80` (PXN set) | RO, not executable (rodata) |
+| `0xf49c27b8..0xf49f2000` | `flags` (PXN set) | RW, not executable (globals) |
+| `0xf49f2000..0xf4a33000` | `flags\|0x80` (PXN set) | RO, not executable (page tables) |
+| `0xf4a33000..0xf6000000` | `flags` (PXN set) | RW, not executable (BSS) |
+
+**Conclusion:** `CODE_CAVE = 0xf4ce2000` is in `0xf4a33000..0xf6000000`:
+writable but **PXN**. An indirect branch (`blr x8`) from the worker to
+`0xf4ce2000` takes an instruction abort on the secondary core -> LK fault path
+-> system reset to the interrupted-download screen. That fully explains the
+first hardware run without needing any other assumption.
+
+BTI: not evaluated yet; `SCTLR_EL1` at runtime and the fault status would tell
+(not needed if text is used, the existing targets all start with `pacibsp`).
+
+## 5. Options from here (in order of preference)
+
+1. **Redirect the callback to existing LK text (no new code).** The text is
+   executable and RO. We can point `[0xf4f00690]` at any existing text address
+   and the `blr x8` (x0 = job ptr, x1 = arg) runs it in the worker context.
+   We need a text function/gadget that gives a useful effect with x0 = job
+   pointer, e.g. calls a block function or stores something observable; or a
+   short gadget chain. There is no free writable+executable region anywhere in
+   the map, so a native wrapper must live in text - see option 2.
+2. **Write into RO text via the cursor-walk primitive.** Open question: does
+   the decompressor store through the MMU (RO would fault) or via a physical
+   / high-alias path? Everything written so far (BSS, `0xf4f0xxxx`) is in RW
+   pages. Test cheaply: try writing a byte to an unused text padding address
+   (e.g. between functions) and read back in the same session (read primitive
+   is the PIT-source one). If writes to text succeed, place the wrapper in
+   text and the hook works with the current design. If they fault/do not
+   persist, option 3/4.
+3. **Patch the page table entry for a RW region to clear PXN.** The page tables
+   at `0xf49f2000..0xf4a33000` are `rodata`-RO; same write-question as option 2
+   (write via the cursor walk). The exact L3 PTE for `0xf4ce2000` can be
+   computed: `0xf49f2000` is TTBR0, tables per block at `0xf4a23000` (L3 base
+   from `x16` in the mapper). If the write reaches RO memory, clearing bit 53
+   in that one PTE (and maybe an `ic ialluis`/TLB flush) makes `0xf4ce2000`
+   executable - smallest change. `0xf4f00000` etc. have PTEs too.
+4. **Use the PLT/alias**: the high alias `0x880000000..` is the same RAM with
+   the same PXN flags (x10 desc), so no.
+5. **Direct call from the reply-context payload** (PSCI CPU_ON via
+   `0xf493c134` with a text entry) - same NX constraint for our code; could
+   only call existing text functions.
+
+Note: the *write primitive* itself (decompressor cursor walk) does its stores
+from the normal download handler in EL1 with the MMU on unless proven
+otherwise; check by reading a text page before/after a write to an unused text
+address.
+
+## 6. Next steps
+
+1. Power state: user rebooted the phone to Odin/Download Mode after the failed
+   run. A fresh Download Mode boot has a fresh one-shot handshake.
+2. **Check text writability** (one boot, reversible): in `--resume`/normal
+   flow, `write_mem(0, <unused text addr>, b"AB")` then `read_mem(<addr>, 4)`
+   in the same process. If it returns `4142` -> option 2 viable.
+   - Expected if CPU store with MMU: write command fails / session hangs.
+3. If text is writable: put the 52-byte wrapper into unused text padding, set
+   `[0xf4f00690]` and trigger (same `smp-hook` flow; expect marker in the same
+   session, sctlr bit0=1, currentel=EL1).
+4. If text is NOT writable: test writing a PTE (same RO question - likely same
+   answer), so fall back to option 1: point `[0xf4f00690]` at an existing text
+   target and observe. Candidates to explore: any text wrapper that uses x0 as
+   a job pointer and calls `blk_bread`/`blk_bwrite`, e.g. functions around
+   `0xf4864bxx` (the v3 helpers) or `0xf4864d98` (loop). Even simpler:
+   redirect to a text function that just returns a different value to confirm
+   the callback is actually invoked in this transfer (no marker needed, no
+   fault): e.g. `0xf4864b5c` (`ldr w0,[x0,#0x28]; ret` without PAC?) or any
+   `mov w0,#imm; ret` in text; behavior change in the transfer tells us the
+   hook ran. Once invocation is proven without a fault, think about chaining
+   into block I/O.
+5. If worker-context block I/O works: prototype `blk_bread` into DRAM and copy
+   bytes to a readable address; then `blk_bwrite` on a disposable partition
+   (NOT CACHE); then only-in-armed-run flash phase and fuse.
+
+## 7. Files
 
 | File | Role |
 |---|---|
-| `tools/a35_exec.py` | `smp-hook`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger` |
+| `tools/a35_exec.py` | `smp-hook [--resume]`, `dump-arm`/`dump-trigger`, `scan-key`/`scan-trigger`, `read` |
 | `tools/payloads.py` | `smp_marker_wrapper`, `mem_dump`, `scan_keys` |
-| `tools/emu_smp.py` | Unicorn check of the wrapper |
+| `tools/emu_smp.py` | Unicorn check of the wrapper (PASS) |
