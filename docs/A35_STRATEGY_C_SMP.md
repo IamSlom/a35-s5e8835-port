@@ -1,10 +1,10 @@
 # Strategy C - in-thread execution via the v3 SMP parallel-download worker
 
-Status: **hook surface proven reachable; first hardware run faulted because the
-cave is NX under LK's MMU** (2026-12-24). New route built + emulated:
-**text stage-2** writes code into the RO+X text padding from the MMU-off reply
-payload, re-enables the MMU and jumps to it; `text-blk-probe` is ready for a
-first hardware run.
+Status: **text stage-2 works on hardware (2026-12-24): MMU-on execution from
+code written into RO+X LK text padding, `blk_bread` returned status 0 and the
+real BOOTLOADER sector 0 (`firmware/sboot.bin[0:32]`, MATCH)**. Earlier: the
+hook surface is reachable, but the first `smp-hook` run faulted because the
+cave `0xf4ce2000` is NX under LK's MMU. `text-blk-probe` is the verified route.
 Everything here is reversible: only LK RAM is written. No OTP, no fuse, no flash.
 
 ## 1. Why this matters
@@ -231,26 +231,58 @@ $env:PYTHONPATH = (Resolve-Path 'tools').Path
 
 `a35_exec.py text-blk-probe`: handshake -> stage writer payload at OUT_BASE,
 ctx, stack, REPLY_PTR via the cursor walk -> reset cursor -> arm TX_TRAMPOLINE
-<- CONTEXT_RESTORE -> close/reopen COM (no handshake) -> send `pkt(102,0)`
-(if the reply is the normal `66 00 00 00` frame, send it again, max 3) ->
-read the 9 8-byte frames.
+<- CONTEXT_RESTORE (the arming reply itself is kept as frame 0 if the payload
+fires on it) -> same session/port, send `pkt(102,0)` every 0.5 s (max 40) until
+the normal `66 00 00 00` reply stops and the frames start -> read the 9 8-byte
+frames.
+The arming cursor-walk write is applied **asynchronously by the download
+worker**: 3 triggers sent within milliseconds of the arm reply were all
+answered normally (the write had not landed yet); a trigger sent shortly after
+fired the chain on its first attempt.
 
 Emulation: `tools/emu_stage2.py` -> PASS. It stubs the MMU_ENABLE gadget as
 `ret`, stubs TX and blk_bread, and checks the text copy, the 9 frames
 (`"S2ALIVE!"`, sctlr, ttbr0, tcr, status 0, 4 pattern qwords) and the call
 arguments `(0xc5400000, 0, 0x14000, 0x200)`.
 
-First hardware run result: **pending** (phone in Download Mode, fresh handshake
-available).
+### 5.1 Hardware result (2026-12-24): MMU-on block I/O proven
 
-Decision tree for the run:
+First run: `text-blk-probe` staged/armed fine, but its three immediate triggers
+got normal replies (async arm write had not landed), so it exited without
+frames. A follow-up raw `pkt(102,0)` (new process, same live LOKE session)
+fired the chain and returned all 9 frames:
 
-| observation | meaning | next |
-|---|---|---|
-| no `S2ALIVE!` frame, normal replies only | hijack did not fire / payload did not run | retry after reboot / check arm timing |
-| `S2ALIVE!` + sctlr bit0=1, then timeout | MMU-on text stage worked; `blk_bread` hung or reset | try unmasked DAIF, or the SMP worker thread |
-| 9 frames, status=0 and data == sboot[0:32] | **MMU-on block I/O proven** | build flash-phase stage-2 (`blk_bwrite` on a disposable partition, NOT CACHE) |
-| 9 frames, status=0xffffffff | device lookup or read failed | dump `0xf4c7c5f8` mode / device names under MMU-on |
+```
+frame 0 magic          53 32 41 4c 49 56 45 21   "S2ALIVE!"
+frame 1 sctlr_el1      3f 18 c5 00 00 00 00 00   0xc5183f   (M=1, C=1)
+frame 2 ttbr0_el1      00 20 9f f4 00 00 00 00   0xf49f2000
+frame 3 tcr_el1        1c 35 1c b5 11 00 00 00   0x11b51c351c
+frame 4 blk_bread      00 00 00 00 00 00 00 00   status = 0
+frame 5 data[0:8]      98 00 00 00 63 c6 d2 a9
+frame 6 data[8:16]     64 61 65 68 00 00 00 00
+frame 7 data[16:24]    04 00 00 14 00 00 00 00
+frame 8 data[24:32]    00 00 60 07 00 00 00 00
+```
+
+Frames 5..8 equal `firmware/sboot.bin[0:32]` byte for byte (the BOOTLOADER
+partition starts with a binary header, not code: `98000000 63c6d2a9 "daeh"...`).
+
+What this proves:
+- stores with the MMU off reach the LK text physically and the patched text
+  executes once the MMU is back on (same page tables, RO+X, identity mapped);
+- the MMU_ENABLE gadget returns into our stage-2 with the MMU and caches on;
+- the LK USB TX (`0xf480fe9c`) works from our stage-2 (9 frames over the wire);
+- **`blk_bread(buf=0xc5400000, dev=0, start=0x14000, count=0x200)` works from
+  our code with the MMU on, status 0, and returns real partition data**
+  (`start`/`count` are 512-byte sectors: `0x14000` is the BOOTLOADER start).
+
+Notes:
+- Stage-2 ends in `b spin` (DAIF masked), so the phone stops answering and the
+  COM port goes quiet until a manual reboot into Download Mode.
+- The earlier `mmu-read` call with the same arguments "never returned data"
+  because it had `x30 = RESET_STUB`: `blk_bread` returned 0 and the reset stub
+  rebooted the phone before the host saw anything. No interrupts are needed
+  (DAIF stayed masked).
 
 ## 6. Other options considered (if the text stage-2 route fails)
 
@@ -289,27 +321,23 @@ address.
 
 ## 7. Next steps
 
-1. Power state: phone is in Download Mode with a fresh one-shot handshake.
-2. **Run `text-blk-probe`** (single process, read-only):
-   `& $py tools\a35_exec.py --port COM5 text-blk-probe`
-   Then act on the section 5 decision table.
-3. If the 9 frames arrive with status 0 and `data == sboot[0:32]`: MMU-on
-   block I/O is proven from our own code in text. Next build:
-   - a stage-2 `blk_bwrite` test on a **disposable, non-CACHE** partition
-     (e.g. `UL_KEYS` scratch or another harmless scratch partition; never
-     CACHE, never bootloader), and
-   - an SMP-worker-targeted text wrapper (`[0xf4f00690]` -> text stage-2) so
-     the flash phase can also run inside the real download worker thread.
-4. If only `S2ALIVE!` frames arrive (blk_bread hangs): retry with DAIF
-   unmasked (add `msr daifclr, #3` before the call in stage-2) or move the
-   block call into the SMP worker (`smp-hook` with the wrapper placed in text
-   at `0xf493c980` instead of the NX cave `0xf4ce2000`).
-5. If no `S2ALIVE!` frame: reboot into Download Mode and re-check the arm
-   timing / whether the writer payload ran (e.g. set a DRAM marker before the
-   MMU switch).
-6. Only after block I/O is proven: design the flash phase and armed fuse run
-   (still blocked on the sacrificial-device decision and the unresolved OTP
-   `0x16/0x17` vs selector `1`/`0x1003` ABI question).
+1. **Phone state: wedged in stage-2's `spin` loop** (DAIF masked, no answer on
+   COM5). Power-cycle / reboot into Download Mode before the next run.
+2. **Build + emulate the stage-2 block-write probe** (next step):
+   - `blk_bwrite` on a **disposable, non-CACHE** partition (e.g. `UL_KEYS`
+     scratch or another harmless scratch; never CACHE, never bootloader/boot),
+     small count (1 sector), then `blk_bread` back and compare;
+   - design it as a general stage-2 "run this op list" blob (probe ABI), so the
+     same text-padding route can carry the flash phase later.
+   - The `text-blk-probe` host action now polls up to 40 x 0.5 s after arming;
+     keep that polling for all future runs (3 immediate triggers missed).
+3. **Text-resident SMP worker wrapper** (`[0xf4f00690]` -> text stage-2 with a
+   `pacibsp` prologue and `bti` landing pad) so the flash phase can also run
+   in the real download worker thread if the reply-context route is not enough
+   for long writes.
+4. Only after block write/readback is proven: design the flash phase and armed
+   fuse run (still blocked on the sacrificial-device decision and the
+   unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
    `fuse_client.py --armed` must keep refusing until then.
 
 ## 8. Files

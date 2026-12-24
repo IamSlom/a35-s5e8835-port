@@ -167,6 +167,19 @@ device hung again. **A positive proof of a successful block read is still
 missing** - the MMU-on call primitive is promising but not yet verified to
 complete the read.
 
+**Resolved 2026-12-24: block I/O works from our own MMU-on text code**
+(`A35_STRATEGY_C_SMP.md` section 5.1). The reply-context payload (MMU off)
+copies stage-2 code into the RO+X text padding at `0xf493c980`, re-enables
+the MMU through the `0xf481db4c` gadget and runs stage-2 there. Stage-2 sent
+`S2ALIVE!`, `SCTLR_EL1=0xc5183f` (M=1, C=1), `TTBR0_EL1=0xf49f2000`,
+`TCR_EL1=0x11b51c351c`, then
+`blk_bread(buf=0xc5400000, dev=0, start=0x14000, count=0x200)` returned
+**status 0** and the buffer's first 32 bytes equal `firmware/sboot.bin[0:32]`
+(the BOOTLOADER partition header `98000000 63c6d2a9 "daeh" ...`). `dev=0,
+start=0x14000` therefore selects the BOOTLOADER partition at its PIT start;
+DAIF stayed masked (no interrupts needed). The earlier `mmu-read` hang was the
+reset-stub return rebooting the phone before any data could be observed.
+
 Full block-I/O path analysis:
 
 - `blk_bread(buf, dev, start, count)` / `blk_bwrite(buf, dev, start, count)`

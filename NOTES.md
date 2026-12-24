@@ -26,7 +26,9 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
     ranges `0xf4944c28..0xf49c27b8` and `0xf49f2000..0xf4a33000` are RO + PXN.
     The worker's `blr` to the NX cave faults -> reset. Full derivation:
     `docs/A35_STRATEGY_C_SMP.md` section 4.
-- **NEW: text stage-2 route built + emulated (not yet run on hardware).**
+- **Text stage-2 route VERIFIED on hardware (2026-12-24): MMU-on execution
+  from code written into RO+X text + `blk_bread` status 0 + real BOOTLOADER
+  data.**
   - The reply-context payload runs with the MMU **off**, so stores to LK text
     bypass AP[2]=1 (RO). Text padding `0xf493c980..0xf493d000` is `0x680`
     zero bytes inside the executable range, unreferenced.
@@ -41,15 +43,26 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
     lines, sends 5 more frames: status (u64), buf[0:8], buf[8:16],
     buf[16:24], buf[24:32], then spins.
   - `a35_exec.py text-blk-probe` does handshake -> stage writer/ctx/stack/
-    REPLY_PTR -> arm TX_TRAMPOLINE <- CONTEXT_RESTORE -> reopen COM (no
-    handshake) -> send `pkt(102,0)` (re-sends if the normal `66 00 00 00`
-    reply comes first, max 3) -> reads 9 frames and compares data to
-    `firmware/sboot.bin[:32]`.
-  - `tools/emu_stage2.py` -> **PASS** (text copy, 9 frames, blk_bread stub
-    args `(0xc5400000, 0, 0x14000, 0x200)`).
-- **Phone now: in Download Mode (Odin) with a fresh boot; no handshake has been
-  done since the last reboot** -> the one-shot `ODIN`->`LOKE` handshake is
-  available. If unsure, power-cycle into Download Mode first.
+    REPLY_PTR -> arm TX_TRAMPOLINE <- CONTEXT_RESTORE -> same session/port (no
+    close/reopen), sends `pkt(102,0)` every 0.5 s (max 40) until the normal
+    `66 00 00 00` reply stops -> reads 9 frames and compares data to
+    `firmware/sboot.bin[:32]`.  If the payload fires on the arming reply
+    itself, that reply is kept as frame 0 and the trigger is not sent again.
+  - `tools/emu_stage2.py` -> PASS (text copy, 9 frames, blk_bread stub args
+    `(0xc5400000, 0, 0x14000, 0x200)`).
+  - **Hardware result (all 9 frames):**
+    `frame 0 = "S2ALIVE!"`, `sctlr_el1 = 0xc5183f` (M=1, C=1),
+    `ttbr0_el1 = 0xf49f2000`, `tcr_el1 = 0x11b51c351c`, `status = 0`,
+    `data[0:32] = 98000000 63c6d2a9 64616568 00000000 04000014 00000000
+    00006007 00000000` == `firmware/sboot.bin[0:32]` (MATCH; the BOOTLOADER
+    partition starts with a binary header, not code).
+  - Timing lesson: 3 triggers sent within ms after the arm reply got normal
+    replies (async cursor-walk write had not landed). A raw `pkt(102,0)` sent
+    shortly after (new process, same live LOKE session) fired the chain on
+    its first attempt. The action now polls with 0.5 s sleeps.
+  - The phone is now **wedged in stage-2's `spin` loop** (DAIF masked, no
+    answer on COM5) -> **must be power-cycled / rebooted into Download Mode
+    before the next run** (fresh one-shot handshake after that).
 
 ## Session rules learned (important)
 
@@ -67,42 +80,41 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
   SMP worker; the reply to the arming write can arrive before the write lands.
   The next command is the one that sees it (hence the trigger/re-trigger loop).
 
-## Immediate next step (exact command)
+## Immediate next step
 
-Phone must be in Download Mode (COM5). From
-`C:\Users\Administrator\Documents\Default Project\a35-port`:
+**1. Reboot the phone into Download Mode** (it is spinning in stage-2's `spin`
+loop with DAIF masked; COM5 no longer answers). A normal reboot/power-cycle
+into Odin/Download Mode gives a fresh one-shot handshake.
 
-```powershell
-$py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
-$env:PYTHONPATH = (Resolve-Path 'tools').Path
-& $py tools\a35_exec.py --port COM5 text-blk-probe
-```
+**2. Build the next stage-2: block-write probe (NOT yet written).**
+- `blk_bwrite` is at `0xf4847d9c` (profile `block_io.blk_bwrite`); confirm its
+  argument order by disassembling the wrapper (mirror of `blk_bread(0xf4847ba0)`:
+  `blk_bread(buf, dev, start, count)` where `dev` is passed to the device
+  lookup `0xf4847a0c` and `start`/`count` are 512-byte sectors; dev=0, start
+  `0x14000` = BOOTLOADER verified by the read probe).
+- Write **1 sector** of a known pattern to a **disposable, non-CACHE**
+  partition (UL_KEYS scratch is the default safe candidate; get its PIT start
+  in the same session via `session.part(b"UL_KEYS")` or from `pit_info.py`),
+  then `blk_bread` it back into a second buffer, invalidate, compare, and send
+  frames: magic, write status, read status, readback[0:32].
+- Validate with a new `tools/emu_stage2.py` case (stub `blk_bwrite` to fill the
+  readback stub) before touching the phone.
+- Keep the 0.5 s polling retry in the host action.
 
-This is single-process, read-only (no flash write, no OTP, no fuse). It
-replaces the earlier "text-writability probe": text is RO for ordinary
-(MMU-on) CPU stores, so the cursor-walk primitive cannot write it; only the
-MMU-off reply payload can, which is what `text-blk-probe` does.
+**3. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text
+stage-2) for the real download worker thread if needed by the flash phase.
 
-Expected output if everything works:
+## Already-verified `text-blk-probe` output (for reference)
 
 ```
 [s2] frame 0 magic: 53 32 41 4c 49 56 45 21   ("S2ALIVE!")
-[s2] frame 1 sctlr_el1: ...                  (bit 0 = 1, M bit set)
-[s2] frame 2 ttbr0_el1: ...
-[s2] frame 3 tcr_el1: ...
-[s2] frame 4 blk_bread status: 00...         (status 0)
-[s2] frame 5..8 data[0..3]: <first 32 bytes of sboot.bin>
-[s2] vs local sboot.bin head: MATCH
+[s2] frame 1 sctlr_el1: 3f 18 c5 00 00 00 00 00   (0xc5183f, M=1, C=1)
+[s2] frame 2 ttbr0_el1: 00 20 9f f4 00 00 00 00   (0xf49f2000)
+[s2] frame 3 tcr_el1: 1c 35 1c b5 11 00 00 00   (0x11b51c351c)
+[s2] frame 4 blk_bread status: 00...             (0)
+[s2] frame 5..8 data[0..3]: 98000000 63c6d2a9 64616568 ... == sboot.bin[0:32]
 ```
 
-Decision table:
-
-| observation | meaning | next |
-|---|---|---|
-| no `S2ALIVE!`, only normal replies | hijack did not fire / payload did not run | reboot Download Mode, retry; add a DRAM marker in writer before the jump |
-| `S2ALIVE!` + sctlr bit0=1, then timeout | MMU-on text stage worked; `blk_bread` hung/reset | try `msr daifclr, #3` before the call, or do block I/O in the SMP worker with the wrapper in text |
-| 9 frames, status=0, data == sboot[:32] | **MMU-on block I/O proven** | build stage-2 `blk_bwrite` on a disposable partition (NOT CACHE) and a text-based SMP worker wrapper for the fused flash phase |
-| 9 frames, status=0xffffffff | device lookup/read failed | inspect device mode/name under MMU-on (`0xf4c7c5f8` mode, `0xf4847a0c` lookup) |
 
 ## Key addresses
 
@@ -134,9 +146,10 @@ Decision table:
 ## Tool gotchas
 
 - `boot_payload` arms the trampoline; the payload runs on the **next**
-  command. `dump-arm`/`scan-key` stage and exit; `dump-trigger`/`scan-trigger`
-  open the port fresh and send `102/0`. `text-blk-probe` does the whole
-  sequence in one process (reopens the COM port after arming, no handshake).
+  command (or replaces the arming reply itself). `dump-arm`/`scan-key` stage
+  and exit; `dump-trigger`/`scan-trigger` open the port fresh and send
+  `102/0`. `text-blk-probe` does the whole sequence in one process on the
+  same open port after arming (no close/reopen, no handshake).
 - Once the payload runs, do NOT send more commands: just read frames.
   Re-sending `102/0` is only for the case where the normal `66 00 00 00`
   reply arrived and the hijack has not fired yet (`text-blk-probe` does this).
@@ -150,7 +163,7 @@ Decision table:
 
 ## After MMU-on block I/O is proven (in order)
 
-1. Confirm data matches `sboot.bin[:32]` and status=0.
+1. ~~Confirm data matches `sboot.bin[:32]` and status=0.~~ **DONE** (MATCH).
 2. Stage-2 `blk_bwrite` test on a disposable partition that is NOT CACHE
    (e.g. the `UL_KEYS` scratch region already used by the session, or another
    harmless scratch) - read back and verify; never write bootloader/CACHE.
