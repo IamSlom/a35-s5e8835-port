@@ -83,7 +83,7 @@ def main():
 
     mu.mem_write(payloads.FLASH_DATA_BASE, PATTERN)
     mu.mem_write(payloads.FLASH_OP_TABLE,
-                 b"".join(struct.pack("<QIIQ8x", *o) for o in ops))
+                 b"".join(struct.pack("<QIIQII", *o, 0, 0) for o in ops))
 
     sector = bytearray(ORIGINAL)
     frames = []

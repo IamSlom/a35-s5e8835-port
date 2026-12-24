@@ -1114,7 +1114,7 @@ def action_text_flash_test(port, trace=False, part_name=b"fmp_selftest",
     ops.append((sector, size, FLAG_CMP, payloads.FLASH_SAVE_BUF))
     ops.append((0, 0, 0, 0))
     pattern = bytes((i * 37 + 11) & 0xFF for i in range(size))
-    op_blob = b"".join(struct.pack("<QIIQ8x", *o) for o in ops)
+    op_blob = b"".join(struct.pack("<QIIQII", *o, 0, 0) for o in ops)
     stage2 = payloads.stage2_flash_engine()
     payload = payloads.text_stage_payload(stage2)
     want = [int.from_bytes(b"S2FLASH!", "little")]
@@ -1179,6 +1179,54 @@ def action_smp_text_hook(port, trace=False, resume=False):
           and values[6] == payloads.SMP_TEXT_DEST)
     print(f"[smpt] {'PASS - text-resident SMP wrapper verified MMU-on' if ok else 'FAIL'}"
           f" ({len(values)}/7 frames)", flush=True)
+    return 0 if ok else 1
+
+
+def action_text_dev_probe(port, trace=False, resume=False):
+    """Read-only multi-dev blk_bread probe to verify dev == PIT lun mapping.
+
+    Reads 512 bytes from (dev=0, sector=0x14000 BOOTLOADER), (dev=1, 0 FLD),
+    (dev=4, 0 LDFW) and (dev=4, 0x4000 TZSW), compares the first 32 bytes
+    with the prepared re-signed BL images / local sboot.bin.  No writes.
+    """
+    import fuse_client
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    bl = fuse_client.load_bl(
+        HERE.parent / "work" / "BL_stock_RESIGNED.tar.md5")
+    sboot = (HERE.parent / "firmware" / "sboot.bin").read_bytes()[:32]
+    targets = [(0, 0x14000, "BOOTLOADER", sboot),
+               (1, 0, "FLD/fld.bin", bl["fld.bin"][:32]),
+               (4, 0, "LDFW/ldfw.img", bl["ldfw.img"][:32]),
+               (4, 0x4000, "TZSW/tzsw.img", bl["tzsw.img"][:32])]
+    stage2 = payloads.stage2_dev_probe([(d, s) for d, s, _, _ in targets])
+    payload = payloads.text_stage_payload(stage2)
+    print(f"[devs] stage2 {len(stage2)}B, 4 reads, "
+          f"{1 + 5 * len(targets)} frames", flush=True)
+    frames = _stage_and_stream(session, payload, 1 + 5 * len(targets),
+                               tag="[devs]")
+    values = [int.from_bytes(f, "little") for f in frames]
+    magic = int.from_bytes(b"S2DEVS!!", "little")
+    ok = values[:1] == [magic] and len(values) == 1 + 5 * len(targets)
+    for i, (dev, start, name, expect) in enumerate(targets):
+        off = 1 + 5 * i
+        status = values[off] if len(values) > off else -1
+        got = b"".join(v.to_bytes(8, "little")
+                       for v in values[off + 1:off + 5])
+        match = (status == 0 and got == expect)
+        ok &= match
+        print(f"[devs] dev={dev} sector={start:#x} {name:<16} "
+              f"status={status:#x} {'MATCH' if match else 'MISMATCH'} "
+              f"got={got.hex(' ')}", flush=True)
+    print(f"[devs] {'PASS - dev == PIT lun confirmed' if ok else 'FAIL'}",
+          flush=True)
     return 0 if ok else 1
 
 
@@ -1406,6 +1454,9 @@ def main():
     smpt = sub.add_parser("smp-text-hook")
     smpt.add_argument("--resume", action="store_true",
                       help="attach to a live LOKE session without handshake")
+    dp = sub.add_parser("text-dev-probe")
+    dp.add_argument("--resume", action="store_true",
+                    help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1470,6 +1521,8 @@ def main():
                                           args.part.encode(), args.resume)
         if args.cmd == "smp-text-hook":
             return action_smp_text_hook(args.port, args.trace, args.resume)
+        if args.cmd == "text-dev-probe":
+            return action_text_dev_probe(args.port, args.trace, args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

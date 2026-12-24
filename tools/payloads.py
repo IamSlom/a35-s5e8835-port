@@ -936,6 +936,8 @@ def stage2_flash_engine(op_table=FLASH_OP_TABLE, verify_buf=FLASH_VERIFY_BUF,
       +0x08 u32 count   (BYTES; 0 = end of table)
       +0x0c u32 flags   (bit0 verify, bit1 read-only compare, bit2 save-read)
       +0x10 u64 data    (RAM buffer address)
+      +0x18 u32 dev     (block device index, 0 = scsi0/mmc0)
+      +0x1c u32 reserved
 
     Flags:
       bit2 = save-read: blk_bread(data, start, count), invalidate data (backup)
@@ -964,11 +966,12 @@ op_loop:
     ldr w20, [x25, #0x08]
     ldr w21, [x25, #0x0c]
     ldr x22, [x25, #0x10]
+    ldr w24, [x25, #0x18]
     cbz w20, op_done
     tbz w21, #2, not_save
     // save-read: blk_bread(data, dev, start, count); invalidate data
     mov x0, x22
-    mov w1, #{dev}
+    mov w1, w24
     mov x2, x19
     mov w3, w20
     {_imm64('x9', blk_bread)}
@@ -983,7 +986,7 @@ not_save:
     tbz w21, #1, do_write
     // read-only compare
     {_imm64('x0', verify_buf)}
-    mov w1, #{dev}
+    mov w1, w24
     mov x2, x19
     mov w3, w20
     {_imm64('x9', blk_bread)}
@@ -1007,7 +1010,7 @@ do_write:
     add x10, x22, w20, uxtw
     bl civac_range
     mov x0, x22
-    mov w1, #{dev}
+    mov w1, w24
     mov x2, x19
     mov w3, w20
     {_imm64('x9', blk_bwrite)}
@@ -1017,7 +1020,7 @@ do_write:
     mov x28, #0
     tbz w21, #0, op_report
     {_imm64('x0', verify_buf)}
-    mov w1, #{dev}
+    mov w1, w24
     mov x2, x19
     mov w3, w20
     {_imm64('x9', blk_bread)}
@@ -1235,6 +1238,80 @@ spin:
     if len(code) > blob_off:
         raise ValueError("writer code overlaps the embedded blobs")
     return code + bytes(blob_off - len(code)) + blobs
+
+
+def stage2_dev_probe(reads=((0, 0x14000), (1, 0), (4, 0), (4, 0x4000)),
+                     buf=0xC5400000, count=0x200,
+                     tx_fn=0xF480FE9C, blk_bread=0xF4847BA0):
+    """MMU-on stage-2 read-only probe of multiple (dev, start) pairs.
+
+    For each `(dev, start)` calls `blk_bread(buf, dev, start, count)`, then
+    streams 5 frames: status (u64) and buf[0:32] as 4 qwords.  Prefixed with
+    one `"S2DEVS!!"` frame.  Finally spins.
+    """
+    magic = 0x2121535645443253
+    lines = [
+        "    movz x9, #0xfe00",
+        "    movk x9, #0xe00f, lsl #16",
+        "    mov sp, x9",
+        _imm64("x21", magic),
+        "    str x21, [sp, #0]",
+        "    mov x20, sp",
+        "    dc civac, x20",
+        "    dsb sy",
+        "    mov x22, sp",
+        "    mov w23, #1",
+        "    bl send_frames",
+    ]
+    for dev, start in reads:
+        lines += [
+            _imm64("x0", buf),
+            f"    mov w1, #{dev}",
+            _imm64("x2", start),
+            f"    mov w3, #{count}",
+            _imm64("x9", blk_bread),
+            "    blr x9",
+            "    str w0, [sp, #0]",
+            "    str wzr, [sp, #4]",
+            _imm64("x20", buf),
+            "    dc ivac, x20",
+            "    dsb sy",
+            "    ldr x10, [x20]",
+            "    str x10, [sp, #8]",
+            "    ldr x10, [x20, #8]",
+            "    str x10, [sp, #0x10]",
+            "    ldr x10, [x20, #0x10]",
+            "    str x10, [sp, #0x18]",
+            "    ldr x10, [x20, #0x18]",
+            "    str x10, [sp, #0x20]",
+            "    mov x20, sp",
+            "    add x21, sp, #0x40",
+            "    dc civac, x20",
+            "    add x20, sp, #0x40",
+            "    dc civac, x20",
+            "    dsb sy",
+            "    mov x22, sp",
+            "    mov w23, #5",
+            "    bl send_frames",
+        ]
+    lines += [
+        "spin:",
+        "    b spin",
+        "send_frames:",
+        "    stp x29, x30, [sp, #-0x10]!",
+        "    mov x29, sp",
+        "sf_loop:",
+        "    mov x0, x22",
+        "    mov w1, #8",
+        _imm64("x9", tx_fn),
+        "    blr x9",
+        "    add x22, x22, #8",
+        "    subs w23, w23, #1",
+        "    b.ne sf_loop",
+        "    ldp x29, x30, [sp], #0x10",
+        "    ret",
+    ]
+    return BTI_JC + asm("\n".join(lines))
 
 
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
