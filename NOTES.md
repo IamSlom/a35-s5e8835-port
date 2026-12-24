@@ -3,6 +3,12 @@
 Last update: 2026-12-24. Everything reversible; **no fuse, no OTP write**.
 Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
 
+- **Hardware PASS (`flash_images.py --preflight --port COM5`, 2026-12-24):**
+  live LK version `A356EXXUBEZJ2`, OTP read baseline `0x101/0x112/0x113 = 0`,
+  live PIT 49 partitions matching local, signatures/HMAC triangle/otp_data,
+  12-image op table geometry OK. PREFLIGHT OK, nothing written. Phone wedged
+  by the identity payload's spin -> reboot into Odin for `--stage-verify`.
+
 ## Current state (2026-12-24, after the last action)
 
 - The exploit works: EL1 payloads run via the TX trampoline hijack
