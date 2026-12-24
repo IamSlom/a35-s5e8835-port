@@ -38,9 +38,10 @@ BLK_BWRITE = 0xF4847D9C
 SMC_ENC = bytes.fromhex("030000d4")
 NOP_ENC = bytes.fromhex("000080d2")
 MAGIC = int.from_bytes(b"S2FLASH!", "little")
+ABORT = 0x21544F4241323253   # "S2ABORT!"
 
 
-def run(bundle, op_blob, entries, otp, key):
+def run(bundle, op_blob, entries, otp, key, fault_write_at=None):
     stage2 = payloads.stage2_flash_engine()
     payload = payloads.a35_fuse_flash_writer(stage2, otp=OTP)
     patched = bytearray(payload)
@@ -80,7 +81,8 @@ def run(bundle, op_blob, entries, otp, key):
 
     storage = {}
     frames = []
-    fused = {"key_written": False, "use_enabled": False, "smc_sel": []}
+    fused = {"key_written": False, "use_enabled": False, "smc_sel": [],
+             "writes": 0}
 
     def ensure(dev, end):
         arr = storage.setdefault(dev, bytearray())
@@ -111,6 +113,8 @@ def run(bundle, op_blob, entries, otp, key):
         elif address == TX_FN:
             n = uc.reg_read(UC_ARM64_REG_X1)
             ptr = uc.reg_read(UC_ARM64_REG_X0)
+            if frames and len(frames) >= 2 and frames[-2] == ABORT:
+                return  # abort magic already sent; let its reason frame through
             frames.append(int.from_bytes(bytes(uc.mem_read(ptr, n)), "little"))
             if len(frames) == len(want):
                 uc.emu_stop()
@@ -130,7 +134,11 @@ def run(bundle, op_blob, entries, otp, key):
             off = start * 512
             ensure(dev, off + count)
             if address == BLK_BWRITE:
-                storage[dev][off:off + count] = bytes(uc.mem_read(buf, count))
+                fused["writes"] += 1
+                if fault_write_at is not None and fused["writes"] == fault_write_at:
+                    uc.reg_write(UC_ARM64_REG_W0, 0xFFFFFFFF)
+                else:
+                    storage[dev][off:off + count] = bytes(uc.mem_read(buf, count))
             else:
                 uc.mem_write(buf, bytes(storage[dev][off:off + count]))
             uc.reg_write(UC_ARM64_REG_W0, 0)
@@ -169,6 +177,18 @@ def main():
           f"key_written={fused2['key_written']} "
           f"{'PASS' if ok2 else 'FAIL'}")
     all_ok = ok and ok2
+    print(f"\n=== injected blk_bwrite failure at op 4 (fail-closed abort) ===")
+    frames3, _, fused3, _ = run(bundle, op_blob, entries, otp, key,
+                                fault_write_at=4)
+    # 2 fuse statuses + magic + 3 frames/op for ops 0..3 + abort magic + reason
+    want3_len = 2 + 1 + 3 * 4 + 2
+    ok3 = (len(frames3) == want3_len and frames3[-2] == ABORT
+           and (frames3[-1] & 0xFFFFFFFF) in (4, 6)
+           and (frames3[-1] >> 32) == 3
+           and fused3["writes"] == 4)
+    print(f"  frames={len(frames3)}/{want3_len} abort={frames3[-1]:#x} "
+          f"writes={fused3['writes']} {'PASS' if ok3 else 'FAIL'}")
+    all_ok &= ok3
     print("\nPASS - A35 single-session fuse+flash validated (Unicorn only)"
           if all_ok else "\nFAIL")
     return 0 if all_ok else 1

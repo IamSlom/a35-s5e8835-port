@@ -26,7 +26,7 @@ MMU-on `blk_bread`/`blk_bwrite`, verified scratch flash engine, text-resident
 SMP worker wrapper, live fail-closed identity/PIT preflight, read-only OTP
 fingerprint, A35 KEY2 ABI discovery, and staging + in-RAM FNV32 verification
 of the complete 38.7 MiB re-signed BL bundle and 416 B op table are **all
-proven on hardware**. 16/16 Unicorn self-tests PASS, including a full 12-image
+proven on hardware**. 18/18 Unicorn self-tests PASS, including a full 12-image
 flash emulation and A35 single-session `0x1`→`0x2`→MMU-on fuse+flash ordering.
 
 ---
@@ -78,7 +78,7 @@ Everything reversible is done and hardware-verified. What remains:
 
 | # | Item | Type | Status | What remains |
 |---|---|---|---|---|
-| 1 | `0x16`/`0x17` actually writing/enabling KEY2 on `s5e8835` | **irreversible unknown** | Unresolvable offline | EL3 `tzar.img` is encrypted (entropy 6.99); mocked-EL3 hypotheses in `emu_otp_abi.py` only. An error return is not proof of "nothing happened". |
+| 1 | EL3 validation order / charge-pump & error semantics for `0x1`/`0x2` on `s5e8835` | **irreversible unknown** | Unresolvable offline | A35 ABI (`0x1`/`0x2` + 0xa0 struct) confirmed from LK code (`emu_lk_otp_real.py`); EL3/BL1 ROM is not in the OTA. A non-zero return is not proof of "nothing happened". |
 | 2 | BL0 accepting the re-signed `fld.bin` with new KEY2 | **irreversible unknown** | Unresolvable offline | Wrong ST1 HMAC/signature chain = no boot and no Download Mode. |
 | 3 | Recovery path (EUB / test points) | planning | none known | Without one, any post-fuse failure is a hard brick. |
 | 4 | Sacrificial device + explicit go/no-go | decision | pending | The fuse is one-way; run the test only on a sacrificial device. |
@@ -197,6 +197,10 @@ python a35-port\tools\emu_stage_verify.py
 python a35-port\tools\emu_preflight_failclosed.py
 python a35-port\tools\emu_fuse_flash.py
 python a35-port\tools\emu_otp_abi.py
+python a35-port\tools\emu_otp_fingerprint.py
+python a35-port\tools\emu_a35_key2_abi.py
+python a35-port\tools\emu_lk_otp_real.py
+python a35-port\tools\emu_a35_fused_flash.py
 
 # hardware (READ-ONLY / RAM-ONLY; each payload spins at the end, so reboot
 # into Download Mode between runs; one ODIN->LOKE handshake per boot):

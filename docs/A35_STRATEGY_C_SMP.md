@@ -403,7 +403,9 @@ address.
 | `tools/emu_flash_engine.py` | Unicorn check of the text writer + RAM-op-table flash engine (PASS) |
 | `tools/emu_smp_text.py` | Unicorn check of the text-resident SMP getter wrapper + install payload (PASS) |
 | `tools/emu_flash_images.py` | Unicorn end-to-end emulation of the full 12-image re-signed BL flash (PASS) |
-| `tools/emu_fuse_flash.py` | Unicorn emulation of single-session `0x16`→`0x17`→`0x101`→flash ordering + fail-closed negatives (mocked EL3, PASS) |
+| `tools/emu_fuse_flash.py` | Unicorn emulation of single-session `0x16`→`0x17`→`0x101`→flash ordering + fail-closed negatives (M35 comparison model, PASS) |
+| `tools/emu_a35_fused_flash.py` | Unicorn end-to-end A35 single-session fuse+flash + error injection (PASS) |
+| `tools/emu_lk_otp_real.py` | Unicorn execution of real A35 LK `ROM_SECURE_BOOT_KEY` functions confirming ABI + 0xa0 struct (PASS) |
 | `tools/emu_flash_errors.py` | Unicorn error-injection check of engine fail-closed abort (all 6 reasons, PASS) |
 | `tools/emu_preflight_failclosed.py` | Unicorn + host-gate check of live identity preflight fail-closed (PASS) |
 | `tools/emu_otp_abi.py` | Unicorn ABI self-check + 6 mocked-EL3 response hypotheses for `0x16`/`0x17` (PASS; EL3 image encrypted/unavailable) |
