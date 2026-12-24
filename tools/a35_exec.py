@@ -1056,7 +1056,7 @@ def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest",
     original = b"".join(frames[2:6])
     readback = b"".join(frames[8:12])
     restored = frames[14]
-    match = int.from_bytes(frames[15], "little")
+    match = int.from_bytes(frames[15], "little") & 0xffffffff
     print(f"[s2w] statuses (read,write,readback,restore,verify) = "
           f"{[hex(s) for s in statuses]}", flush=True)
     print(f"[s2w] original={original.hex(' ')} readback={readback.hex(' ')} "

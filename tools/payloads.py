@@ -850,6 +850,7 @@ fill_buf:
     mov w22, #1
 {chr(10).join(compare)}
     str w22, [sp, #0x78]
+    str wzr, [sp, #0x7c]
 
     // 5. restore original sector from save, then verify once
     {_imm64('x20', save)}
