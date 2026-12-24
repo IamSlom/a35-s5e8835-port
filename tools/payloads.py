@@ -1314,6 +1314,148 @@ def stage2_dev_probe(reads=((0, 0x14000), (1, 0), (4, 0), (4, 0x4000)),
     return BTI_JC + asm("\n".join(lines))
 
 
+LIVE_ID_VERSION_ADDR = 0xF49544FD   # "A356EXXUBEZJ2" in LK rodata (phys==virt)
+LIVE_ID_SMC = 0xC2001014
+LIVE_ID_MAGIC = 0x214C464552504449  # "IDPREFL!"
+
+
+def live_identity_payload(version_addr=LIVE_ID_VERSION_ADDR,
+                          smc=LIVE_ID_SMC, tx_fn=0xF480FE9C):
+    """Read-only live identity payload (MMU-off EL1 reply context).
+
+    Calls read-only OTP selectors 0x101/0x112/0x113 (SMC 0xc2001014 with
+    x2=x3=0, no writes) and reads 16 bytes of LK's build-version string from
+    `version_addr`.  Streams 6 x 8-byte frames: "IDPREFL!", 3 OTP returns,
+    version[0:8], version[8:16].  Then spins.  No OTP or flash writes.
+    """
+    return asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x19', LIVE_ID_MAGIC)}
+    str x19, [sp, #0]
+    {_imm64('x0', smc)}
+    mov w1, #0x101
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    mov x10, x0
+    {_imm64('x0', smc)}
+    mov w1, #0x112
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    mov x11, x0
+    {_imm64('x0', smc)}
+    mov w1, #0x113
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    mov x12, x0
+    {_imm64('x21', version_addr)}
+    add x22, sp, #0x20
+    mov w20, #16
+ver_loop:
+    ldrb w16, [x21], #1
+    strb w16, [x22], #1
+    subs w20, w20, #1
+    b.ne ver_loop
+    str x10, [sp, #8]
+    str x11, [sp, #0x10]
+    str x12, [sp, #0x18]
+    mov x20, sp
+    add x21, sp, #0x40
+clean:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean
+    dsb sy
+    mov x22, sp
+    mov w23, #6
+    bl send_frames
+spin:
+    b spin
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """)
+
+
+def stage2_stage_verify(bundle=0xC5300000, bundle_len=0x24F2358,
+                        ops=0xC8000000, ops_len=0x1A0,
+                        tx_fn=0xF480FE9C):
+    """MMU-on READ-ONLY stage-2: FNV32 of staged bundle and op table in RAM.
+
+    Streams 5 x 8-byte frames: "S2STGOK!", fnv_bundle, fnv_ops, bundle_len,
+    ops_len, then spins.  Makes NO block-I/O or OTP calls.
+    """
+    return BTI_JC + asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x19', 0x214B4F4754533253)}   // "S2STGOK!"
+    str x19, [sp, #0x00]
+    {_imm64('x19', bundle_len)}
+    str x19, [sp, #0x18]
+    {_imm64('x19', ops_len)}
+    str x19, [sp, #0x20]
+    {_imm64('x20', bundle)}
+    {_imm64('x21', bundle + bundle_len)}
+    bl fnv_bytes
+    str w22, [sp, #0x08]
+    str wzr, [sp, #0x0c]
+    {_imm64('x20', ops)}
+    {_imm64('x21', ops + ops_len)}
+    bl fnv_bytes
+    str w22, [sp, #0x10]
+    str wzr, [sp, #0x14]
+    mov x20, sp
+    dc civac, x20
+    dsb sy
+    mov x22, sp
+    mov w23, #5
+    bl send_frames
+spin:
+    b spin
+fnv_bytes:
+    movz w22, #0x9dc5
+    movk w22, #0x811c, lsl #16
+fnv_loop:
+    ldrb w23, [x20], #1
+    eor w22, w22, w23
+    movz w24, #0x0193
+    movk w24, #0x0100, lsl #16
+    mul w22, w22, w24
+    cmp x20, x21
+    b.lo fnv_loop
+    ret
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """)
+
+
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
                        blob_off=0x400):
     """MMU-off reply payload: copy `stage2` into LK text, clean caches, enable

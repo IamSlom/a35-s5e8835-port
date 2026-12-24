@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Item 2 + 4 runner: preflight and full IMAGE STAGING verification.
+
+Modes:
+  --preflight --port COMx       live OTP baseline + LK version (read-only)
+                                + live PIT + offline BL checks; fail closed.
+  --stage-verify --port COMx    offline plan checks + live PIT + stage the
+                                MMU-on verifier, the complete re-signed BL
+                                bundle (38.7 MiB) and the generated op table
+                                into RAM, then verify FNV32 of both in RAM via
+                                a READ-ONLY MMU-on stage-2.
+                                NO blk_bwrite, NO OTP write, NO fuse.
+  --flash                       ALWAYS REFUSED (use fuse_client.py --armed).
+
+Staging layout (ascending, no overlaps):
+  0xc5000000  payloads.text_stage_payload(stage2_stage_verify)
+  0xc5300000  F.BUNDLE_ADDR: re-signed BL bundle
+  0xc8000000  payloads.FLASH_OP_TABLE: generated op table
+  0xe0000000  context frame / 0xe0100000 stack / 0xf4f0035e reply pointer
+"""
+import argparse
+import hashlib
+import hmac
+import pathlib
+import struct
+import sys
+import zlib
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+SVE = ROOT.parent / "SVE-2026-3546-master"
+sys.path.insert(0, str(SVE / "signer"))
+sys.path.insert(0, str(SVE))
+sys.path.insert(0, str(HERE))
+
+import a35_exec as A  # noqa: E402
+import cs  # noqa: E402
+import fuse_client as F  # noqa: E402
+import payloads  # noqa: E402
+import signer  # noqa: E402
+from layout import get  # noqa: E402
+
+MAX_BUNDLE = 0x4000000
+MAGIC = int.from_bytes(b"S2STGOK!", "little")
+
+
+def build_plan(bl, pit_path, keys_path, live_session=None):
+    """Return (bundle, op_blob, entries, checks, version); fail closed."""
+    checks = []
+
+    def record(name, ok, detail=""):
+        checks.append((name, ok))
+        print(f"{'PASS' if ok else 'FAIL'}  {name:<24} {detail}", flush=True)
+        return ok
+
+    keys = cs.Keys.load(keys_path)
+    layout = get("s5e8835")
+    layout, images = signer.load_stock(bl, "s5e8835")
+    info = signer.check(images, layout, keys)
+    version = info.get("version")
+    record("signatures", bool(info.get("ok")), f"version {version}")
+
+    fld = images[layout.key_image]
+    foot = cs._u32(fld, 0) * 512 - cs.ST1_FOOTER
+    want = hmac.new(keys.hmac_key, cs.pub_blob(keys.st1)[:136],
+                    hashlib.sha512).digest()[:32]
+    record("HMAC triangle", bytes(fld[foot + 1812:foot + 1844]) == want)
+
+    key = (keys_path / "hmac.bin").read_bytes()
+    otp = F.otp_data(True, keys_path / "hmac.bin")
+    record("otp_data", len(key) == 32
+           and struct.unpack_from("<I", otp, 0x80)[0] == 32
+           and struct.unpack_from("<I", otp, 0x84)[0] == zlib.crc32(key) & 0xFFFFFFFF
+           and not any(otp[0x20:0x80]) and not any(otp[0x88:]))
+
+    local_pit = F.parse_pit(pit_path.read_bytes())
+    if live_session is not None:
+        live_pit = F.parse_pit(live_session.pit)
+        missing = [n for n in local_pit if n not in live_pit
+                   or (local_pit[n]["start"], local_pit[n]["blocks"],
+                       local_pit[n]["lun"]) != (live_pit[n]["start"],
+                                                live_pit[n]["blocks"],
+                                                live_pit[n]["lun"])]
+        record("live PIT", not missing,
+               "mismatch: " + ",".join(missing) if missing
+               else f"{len(local_pit)} partitions")
+
+    bl_images = F.load_bl(bl)
+    wanted = [n for n in bl_images
+              if any(p["flash"] == n for p in local_pit.values())]
+    bundle, entries = F.build_bundle(bl_images, local_pit, wanted)
+    record("bundle size", 0 < len(bundle) <= MAX_BUNDLE,
+           f"{len(bundle):#x} / {MAX_BUNDLE:#x}")
+    ops = []
+    geom_ok = True
+    for src, sector, count, lun, name in entries:
+        part = local_pit[F.part_name(local_pit, name)]
+        inside = (part["start"] * 8 <= sector
+                  and (sector - part["start"] * 8) * 512 + count
+                  <= part["blocks"] * 0x1000)
+        ok = count > 0 and inside and lun in (0, 1, 4)
+        geom_ok &= ok
+        print(f"  {'OK ' if ok else 'BAD'} {name:<16} src={src:#010x} "
+              f"sector={sector:#x} count={count:#x} dev={lun}", flush=True)
+        ops.append(struct.pack("<QIIQII", sector, count, 1, src, lun, 0))
+    op_blob = b"".join(ops) + struct.pack("<QIIQII", 0, 0, 0, 0, 0, 0)
+    record("op table geometry", geom_ok and len(entries) > 0,
+           f"{len(entries)} entries, {len(op_blob):#x} bytes")
+    return bundle, op_blob, entries, checks, version
+
+
+def live_identity(session, bl):
+    """Read-only OTP baseline + LK version check; returns True/False."""
+    code = payloads.live_identity_payload()
+    reply = session.boot_payload(code)
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = A._poll_frames(session, 6, tag="[id]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    if len(values) != 6 or values[0] != payloads.LIVE_ID_MAGIC:
+        print("FAIL  live identity (no frames) - FAIL CLOSED", flush=True)
+        return False
+    ver = (b"".join(v.to_bytes(8, "little") for v in values[4:6])
+           .split(b"\0", 1)[0].decode("ascii", "replace"))
+    otp = values[1:4]
+    _layout, images = signer.load_stock(bl, "s5e8835")
+    expected = signer.check(images, get("s5e8835"), cs.Keys.load(
+        ROOT / "keys-test")).get("version")
+    ok = all(v == 0 for v in otp) and ver == expected
+    print(f"{'PASS' if ok else 'FAIL'}  live identity         "
+          f"version={ver!r} (expect {expected!r}) "
+          f"otp={[hex(v) for v in otp]}", flush=True)
+    return ok
+
+
+def stage_verify(session, bundle, op_blob):
+    """Stage bundle + op table + read-only FNV32 verifier; check RAM hashes."""
+    stage2 = payloads.stage2_stage_verify(
+        F.BUNDLE_ADDR, len(bundle), payloads.FLASH_OP_TABLE, len(op_blob))
+    payload = payloads.text_stage_payload(stage2)
+    ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
+                                A.STACK_ADDR, A.CLEAN_DCACHE,
+                                A.SPSR_EL1H_MASKED)
+    stack = struct.pack("<QQ", 0, A.OUT_BASE) + bytes(0x10)
+    blobs = [(A.OUT_BASE, payload),
+             (F.BUNDLE_ADDR, bundle),
+             (payloads.FLASH_OP_TABLE, op_blob),
+             (A.CTX_ADDR, ctx),
+             (A.STACK_ADDR, stack),
+             (A.REPLY_PTR, struct.pack("<Q", A.CTX_ADDR)[:6])]
+    print(f"[stg] staging {len(blobs)} blobs, {len(bundle):#x} B bundle ...",
+          flush=True)
+    F.stage(session, blobs)
+    session.reset_cursor()
+    print(f"[stg] arm {A.TX_TRAMPOLINE:#x} <- {A.CONTEXT_RESTORE:#x}",
+          flush=True)
+    frames = []
+    try:
+        reply = session.write_mem(
+            0, A.TX_TRAMPOLINE,
+            struct.pack("<Q", A.CONTEXT_RESTORE), raw=True)
+        print(f"[stg] arm reply {reply.hex(' ')}", flush=True)
+        if reply[:4] != b"\x66\x00\x00\x00":
+            frames.append(reply)
+    except Exception as exc:
+        print(f"[stg] arm transport ended: {type(exc).__name__}: {exc}",
+              flush=True)
+        return False
+    frames = A._poll_frames(session, 5, tag="[stg]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    want = [MAGIC, F.fnv32(bundle), F.fnv32(op_blob),
+            len(bundle), len(op_blob)]
+    for i, (got, exp) in enumerate(zip(values, want)):
+        print(f"[stg] frame {i}: {got:#018x} "
+              f"{'OK' if got == exp else f'WANT {exp:#018x} FAIL'}",
+              flush=True)
+    ok = values == want
+    print(f"[stg] {'PASS - full BL bundle + op table staged in RAM (read-only)' if ok else 'FAIL'}"
+          f" ({len(values)}/5 frames)", flush=True)
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bl", type=pathlib.Path,
+                    default=ROOT / "work" / "BL_stock_RESIGNED.tar.md5")
+    ap.add_argument("--pit", type=pathlib.Path,
+                    default=ROOT / "firmware" / "csc" / "A35X_EUR_OPEN.pit")
+    ap.add_argument("--keys", type=pathlib.Path, default=ROOT / "keys-test")
+    ap.add_argument("--port", help="COM port for live preflight / staging")
+    ap.add_argument("--preflight", action="store_true",
+                    help="live identity + PIT + offline BL checks (read-only)")
+    ap.add_argument("--stage-verify", action="store_true",
+                    help="stage full bundle + op table and verify FNV32 in RAM")
+    ap.add_argument("--flash", action="store_true",
+                    help="always refused (use fuse_client.py --armed)")
+    args = ap.parse_args()
+
+    if args.flash:
+        print("REFUSED: flashing a re-signed BL is a one-way trust transition. "
+              "Use fuse_client.py --armed only on a sacrificial device "
+              "after all preflights pass.", flush=True)
+        return 2
+    if not (args.preflight or args.stage_verify):
+        args.preflight = True
+
+    session = A.Session(args.port) if args.port else None
+    if session:
+        session.handshake()
+
+    if args.preflight:
+        if not session:
+            print("FAIL: --preflight needs --port for live identity",
+                  flush=True)
+            return 1
+        ok = live_identity(session, args.bl)
+        _b, _o, _e, checks, _v = build_plan(args.bl, args.pit, args.keys,
+                                            session)
+        ok &= all(c for _n, c in checks)
+        print("PREFLIGHT OK - fail-closed gates pass, nothing written"
+              if ok else "PREFLIGHT FAIL CLOSED", flush=True)
+        return 0 if ok else 1
+
+    bundle, op_blob, entries, checks, version = build_plan(
+        args.bl, args.pit, args.keys, session)
+    failed = [n for n, ok in checks if not ok]
+    if failed:
+        print("FAIL CLOSED: " + ", ".join(failed), flush=True)
+        return 1
+    print(f"PLAN OK - version={version} bundle={len(bundle):#x} "
+          f"fnv={F.fnv32(bundle):#010x} ops={len(op_blob):#x} "
+          f"fnv={F.fnv32(op_blob):#010x}", flush=True)
+    if not session:
+        print("NOTE: --stage-verify needs --port", flush=True)
+        return 1
+    return 0 if stage_verify(session, bundle, op_blob) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

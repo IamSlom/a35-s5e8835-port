@@ -916,9 +916,13 @@ def _stage_and_stream(session, payload, nframes, tag="[s2]", extra=()):
               flush=True)
         return frames
     if reply[:4] != b"\x66\x00\x00\x00":
-        # The payload can fire on the arming reply itself: first frame.
         frames.append(reply)
+    return _poll_frames(session, nframes, tag, frames)
 
+
+def _poll_frames(session, nframes, tag="[s2]", frames=()):
+    """Poll pkt(102,0) until the armed payload's frames arrive (40 x 0.5 s)."""
+    frames = list(frames)
     attempts = 0
     read_errors = 0
     triggered = bool(frames)
@@ -957,6 +961,51 @@ def _stage_and_stream(session, payload, nframes, tag="[s2]", extra=()):
             continue
         frames.append(frame)
     return frames
+
+
+def action_live_identity(port, trace=False, resume=False,
+                         expected_version="A356EXXUBEZJ2"):
+    """Read-only live identity preflight: OTP baseline + LK build version.
+
+    Calls only read-only OTP selectors 0x101/0x112/0x113 (no writes) and
+    reads the LK build-version string from 0xf49544fd.  Fails closed if the
+    version differs from `expected_version` or any selector is non-zero.
+    """
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    code = payloads.live_identity_payload()
+    print(f"[id] live identity payload {len(code)}B", flush=True)
+    try:
+        reply = session.boot_payload(code)
+    except Exception as exc:
+        print(f"[id] staging failed: {type(exc).__name__}: {exc}", flush=True)
+        return 1
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = _poll_frames(session, 6, tag="[id]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    if len(values) != 6 or values[0] != payloads.LIVE_ID_MAGIC:
+        print(f"[id] FAIL - got {len(values)}/6 frames", flush=True)
+        return 1
+    otp = values[1:4]
+    version = b"".join(v.to_bytes(8, "little") for v in values[4:6])
+    ver = version.split(b"\0", 1)[0].decode("ascii", "replace")
+    print(f"[id] OTP read selectors 0x101/0x112/0x113 = "
+          f"{[hex(v) for v in otp]}", flush=True)
+    print(f"[id] live LK version = {ver!r} (expect {expected_version!r})",
+          flush=True)
+    ok = all(v == 0 for v in otp) and ver == expected_version
+    print(f"[id] {'PASS - unfused baseline + matching BL version' if ok else 'FAIL - FAIL CLOSED'}"
+          , flush=True)
+    return 0 if ok else 1
 
 
 def action_text_blk_probe(port, trace=False):
@@ -1460,6 +1509,11 @@ def main():
     dp = sub.add_parser("text-dev-probe")
     dp.add_argument("--resume", action="store_true",
                     help="attach to a live LOKE session without handshake")
+    ident = sub.add_parser("live-identity")
+    ident.add_argument("--resume", action="store_true",
+                       help="attach to a live LOKE session without handshake")
+    ident.add_argument("--expect", default="A356EXXUBEZJ2",
+                       help="expected LK build version")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1526,6 +1580,9 @@ def main():
             return action_smp_text_hook(args.port, args.trace, args.resume)
         if args.cmd == "text-dev-probe":
             return action_text_dev_probe(args.port, args.trace, args.resume)
+        if args.cmd == "live-identity":
+            return action_live_identity(args.port, args.trace, args.resume,
+                                        args.expect)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
