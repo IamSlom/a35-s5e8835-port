@@ -147,6 +147,7 @@ tools/flash_images.py      offline + live fail-closed preflight, --stage-verify
                            (--flash always refused)
 tools/flash_image_plan.py  offline 12-image op-table planner
 tools/tzar_decode.py       LZ4 legacy-frame decoder for tzar.img + ELF/string survey
+tools/secure_img_info.py   offline header/entropy/region survey of LUN-4 secure images
 tools/fuse_payload.py      legacy fuse/flash payload generator
 tools/fuse_client.py       fail-closed fuse driver (self-test by default)
 tools/preflight.py         Phase-0 offline + live-PIT preflight
