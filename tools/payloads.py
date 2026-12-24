@@ -1390,6 +1390,75 @@ spin:
     """)
 
 
+# Selectors A35 LK itself calls with x2=x3=0 (zero-argument / read-only),
+# excluding 0x1003 (OTP_SW_BLOCK enable).  Safe for read-only fingerprinting.
+OTP_READ_SELECTORS = (0x15, 0x1F, 0x100, 0x101, 0x102, 0x105, 0x106, 0x108,
+                      0x109, 0x10D, 0x10E, 0x10F, 0x110, 0x112, 0x113, 0x114,
+                      0x11D, 0xF0000)
+
+
+def otp_read_payload(selectors=OTP_READ_SELECTORS, smc=LIVE_ID_SMC,
+                     tx_fn=0xF480FE9C):
+    """MMU-off read-only OTP fingerprint payload (Unicorn + safe hardware).
+
+    Calls `smc #0` with x0=`smc`, w1=selector, x2=0, x3=0 for each selector
+    in `selectors` (must be zero-argument reads classified from A35 LK), then
+    streams 1 + 4*len(selectors) frames: "OTPFPRNT!" followed by (x0,x1,x2,x3)
+    per selector.  No DRAM pointer is passed to EL3; no OTP write is possible.
+    Ends in `b spin`.
+    """
+    lines = [
+        "    movz x9, #0xfe00",
+        "    movk x9, #0xe00f, lsl #16",
+        "    mov sp, x9",
+        _imm64("x19", 0x544E52504650544F),  # "OTPFPRNT!"
+        "    str x19, [sp, #0]",
+    ]
+    for i, sel in enumerate(selectors):
+        off = 8 + 32 * i
+        lines += [
+            _imm64("x0", smc),
+            f"    mov w1, #{sel:#x}",
+            "    mov x2, xzr",
+            "    mov x3, xzr",
+            "    dsb sy",
+            "    smc #0",
+            f"    str x0, [sp, #{off:#x}]",
+            f"    str x1, [sp, #{off + 8:#x}]",
+            f"    str x2, [sp, #{off + 0x10:#x}]",
+            f"    str x3, [sp, #{off + 0x18:#x}]",
+        ]
+    lines += [
+        "    mov x20, sp",
+        f"    add x21, sp, #{((8 + 32 * len(selectors) + 0x3F) & ~0x3F):#x}",
+        "clean:",
+        "    dc civac, x20",
+        "    add x20, x20, #0x40",
+        "    cmp x20, x21",
+        "    b.lo clean",
+        "    dsb sy",
+        "    mov x22, sp",
+        f"    mov w23, #{1 + 4 * len(selectors)}",
+        "    bl send_frames",
+        "spin:",
+        "    b spin",
+        "send_frames:",
+        "    stp x29, x30, [sp, #-0x10]!",
+        "    mov x29, sp",
+        "sf_loop:",
+        "    mov x0, x22",
+        "    mov w1, #8",
+        _imm64("x9", tx_fn),
+        "    blr x9",
+        "    add x22, x22, #8",
+        "    subs w23, w23, #1",
+        "    b.ne sf_loop",
+        "    ldp x29, x30, [sp], #0x10",
+        "    ret",
+    ]
+    return asm("\n".join(lines))
+
+
 def live_identity_payload(version_addr=LIVE_ID_VERSION_ADDR,
                           smc=LIVE_ID_SMC, tx_fn=0xF480FE9C):
     """Read-only live identity payload (MMU-off EL1 reply context).

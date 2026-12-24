@@ -11,6 +11,7 @@
 | [A35_TZAR_RE.md](A35_TZAR_RE.md) | Decoding `tzar.img` (LZ4 legacy frame, 33 AArch64 TEE ELFs) and why it does not expose the EL3 eFuse ABI |
 | [A35_SECURE_IMAGES_RE.md](A35_SECURE_IMAGES_RE.md) | Survey of all LUN-4 secure images (`tzar`/`tzsw`/`ldfw`/`ssp`): headers, entropy, encrypted bodies, no EL3 eFuse code in the OTA |
 | [A35_OTP_ABI_LOCATIONS.md](A35_OTP_ABI_LOCATIONS.md) | **Exact A35 LK OTP SMC locations** (`0xC2001014`, 58 builders, selector table, `OTP_SW_BLOCK` wrapper) and where the EL3 handler is not |
+| [A35_OTP_READ_FINGERPRINT.md](A35_OTP_READ_FINGERPRINT.md) | Static classification of 18 zero-argument read selectors + safe read-only OTP fingerprint tooling (`otp-fingerprint`) |
 | [A35_STRATEGY_C_SMP.md](A35_STRATEGY_C_SMP.md) | **Main execution doc:** LK MMU map, PXN cave failure, text stage-2 route, verified block read/write/flash engine, live preflight + full-image staging, text-resident SMP wrapper, Unicorn tests |
 | [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, hardware results, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
 | [FUSE_PATH_DESIGN.md](FUSE_PATH_DESIGN.md) | Fuse-path design: OTP ABI evidence, Strategy C (now hardware-proven), phased sequence with gates, open questions, go/no-go |

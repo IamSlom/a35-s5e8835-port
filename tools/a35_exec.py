@@ -1008,6 +1008,48 @@ def action_live_identity(port, trace=False, resume=False,
     return 0 if ok else 1
 
 
+def action_otp_fingerprint(port, trace=False, resume=False):
+    """Read-only OTP selector fingerprint (x0..x3 for 18 zero-arg selectors).
+
+    Only calls selectors that A35 LK itself invokes with x2=x3=0; no DRAM
+    pointer is passed to EL3 and 0x1003 (OTP_SW_BLOCK enable) is excluded.
+    """
+    if resume:
+        session = Session.__new__(Session)
+        session.d = SerialDev(port)
+        session.trace = trace
+        session.scratch = (8, 0x64)
+        session.invoke = session.scratch
+    else:
+        session = Session(port, trace)
+        session.handshake()
+    sels = payloads.OTP_READ_SELECTORS
+    code = payloads.otp_read_payload(sels)
+    nframes = 1 + 4 * len(sels)
+    print(f"[otp] {len(sels)} zero-arg read selectors, {nframes} frames",
+          flush=True)
+    try:
+        reply = session.boot_payload(code)
+    except Exception as exc:
+        print(f"[otp] staging failed: {type(exc).__name__}: {exc}", flush=True)
+        return 1
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = _poll_frames(session, nframes, tag="[otp]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    if len(values) != nframes or values[0] != int.from_bytes(b"OTPFPRNT", "little"):
+        print(f"[otp] FAIL - got {len(values)}/{nframes} frames", flush=True)
+        return 1
+    for i, sel in enumerate(sels):
+        regs = values[1 + 4 * i:5 + 4 * i]
+        print(f"[otp] sel={sel:#07x} x0={regs[0]:#x} x1={regs[1]:#x} "
+              f"x2={regs[2]:#x} x3={regs[3]:#x}", flush=True)
+    print("[otp] PASS - read-only fingerprint complete, nothing written",
+          flush=True)
+    return 0
+
+
 def action_text_blk_probe(port, trace=False):
     """Text stage-2 probe: copy code into LK text, re-enable the MMU, blk_bread.
 
@@ -1514,6 +1556,9 @@ def main():
                        help="attach to a live LOKE session without handshake")
     ident.add_argument("--expect", default="A356EXXUBEZJ2",
                        help="expected LK build version")
+    otpf = sub.add_parser("otp-fingerprint")
+    otpf.add_argument("--resume", action="store_true",
+                      help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1583,6 +1628,8 @@ def main():
         if args.cmd == "live-identity":
             return action_live_identity(args.port, args.trace, args.resume,
                                         args.expect)
+        if args.cmd == "otp-fingerprint":
+            return action_otp_fingerprint(args.port, args.trace, args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
