@@ -45,3 +45,45 @@ This gives the maximum safe live visibility into EL3's OTP/rollback/lock
 state without risking the KEY2 fuse. It cannot reveal EL3's `0x16`/`0x17`
 validation order or charge-pump behaviour (EL3 code is not in the OTA), so
 the fuse remains forbidden on the working phone.
+
+## Hardware result (2026-12-24, `a35_exec.py otp-fingerprint`, PASS 73/73)
+
+| selector | x0 | x1 | x2 (OTP read data) | x3 |
+|---|---|---|---|---|
+| `0x15` | 0 | 0 | 0 | 0 |
+| `0x1f` | 0 | 0 | 0 | 0 |
+| `0x100` | `0x3023a` | `0x1ca0` | 0 | 0 |
+| `0x101` | 0 | 0 | `0x1` | 0 |
+| `0x102` | `0x3020e` | `0x3000` | 0 | 0 |
+| `0x105` | 0 | 0 | `0x1` | 0 |
+| `0x106` | 0 | 0 | `0xb` | 0 |
+| `0x108` | 0 | 0 | `0xb` | 0 |
+| `0x109` | 0 | 0 | `0xb` | 0 |
+| `0x10d` | 0 | 0 | `0x1d8` | 0 |
+| `0x10e` | 0 | 0 | `0x1` | 0 |
+| `0x10f` | 0 | 0 | `0x0` | 0 |
+| `0x110` | 0 | 0 | `0x0` | 0 |
+| `0x112` | 0 | 0 | `0x1` | 0 |
+| `0x113` | 0 | 0 | `0x1` | 0 |
+| `0x114` | `0x3023a` | `0x1ca0` | 0 | 0 |
+| `0x11d` | 0 | 0 | `0x1` | 0 |
+| `0xf0000` | 0 | 0 | 0 | 0 |
+
+Key observations:
+- **The OTP SMC conduit is live and unblocked for zero-arg reads on A35:**
+  every `x0=0`. On M35, `0x113` returned `x0=0x1000` ("rejected" by
+  OTP_SW_BLOCK); A35 does not reject these reads.
+- **`x2` is the OTP read data register** (Samsung LK `exynos_smc_read()`
+  returns `reg2`). Our earlier `live_identity_payload` only captured `x0`,
+  so its `0/0/0` "unfused baseline" was actually `x0` status; the real
+  baseline read values are the `x2` column above (`0x101=1`, `0x112=1`,
+  `0x113=1`, `0x106/0x108/0x109=0xb`, `0x10d=0x1d8`, etc.).
+- `0x100` / `0x102` / `0x114` return capability/info words in `x0`/`x1`
+  (`0x3023a`/`0x1ca0`, `0x3020e`/`0x3000`).
+- Exact semantic mapping of the `x2` values requires EL3 code (absent from
+  the OTA), but this is a **reproducible read-only baseline** usable on a
+  sacrificial device to detect post-fuse OTP state changes.
+
+`0x16`/`0x17` are still never called: conduit liveness for reads is not proof
+of write safety (M35 audit: no invalid-CRC probing, no hardware write
+invocations).

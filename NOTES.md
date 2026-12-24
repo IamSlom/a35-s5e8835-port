@@ -4,7 +4,8 @@ Last update: 2026-12-24. Everything reversible; **no fuse, no OTP write**.
 Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
 
 - **Hardware PASS (`flash_images.py --preflight --port COM5`, 2026-12-24):**
-  live LK version `A356EXXUBEZJ2`, OTP read baseline `0x101/0x112/0x113 = 0`,
+  live LK version `A356EXXUBEZJ2`, OTP `x0` status `0/0/0` for
+  `0x101/0x112/0x113` (real read data is in `x2`, see below),
   live PIT 49 partitions matching local, signatures/HMAC triangle/otp_data,
   12-image op table geometry OK. PREFLIGHT OK, nothing written. Phone wedged
   by the identity payload's spin -> reboot into Odin for `--stage-verify`.
@@ -15,6 +16,12 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
   fnv_ops `0xa2d865a4`, lengths `0x24f2358`/`0x1a0`) exactly match the offline
   plan. NO `blk_bwrite`, NO OTP write, NO flash. Every reversible piece of
   items 1–5 is now hardware-verified; phone wedged by verifier's spin (reboot).
+- **Read-only OTP baseline (`a35_exec.py otp-fingerprint`, 2026-12-24):**
+  73/73 frames, 18 zero-arg selectors, all `x0=0` (conduit live/unblocked
+  for reads, unlike M35's `0x1000` on `0x113`); `x2` holds OTP read data
+  (`0x101/0x112/0x113=1`, `0x106/0x108/0x109=0xb`, `0x10d=0x1d8`,
+  `0x100/0x102/0x114` info words in x0/x1). Full table:
+  `docs/A35_OTP_READ_FINGERPRINT.md`. `0x16`/`0x17` still never invoked.
 
 ## Current state (2026-12-24, after the last action)
 
