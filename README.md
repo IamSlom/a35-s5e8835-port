@@ -146,6 +146,7 @@ tools/a35_exec.py          download-mode client: text-blk-probe, text-write-prob
 tools/flash_images.py      offline + live fail-closed preflight, --stage-verify
                            (--flash always refused)
 tools/flash_image_plan.py  offline 12-image op-table planner
+tools/tzar_decode.py       LZ4 legacy-frame decoder for tzar.img + ELF/string survey
 tools/fuse_payload.py      legacy fuse/flash payload generator
 tools/fuse_client.py       fail-closed fuse driver (self-test by default)
 tools/preflight.py         Phase-0 offline + live-PIT preflight

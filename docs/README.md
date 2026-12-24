@@ -8,6 +8,7 @@
 | [A35_ZJ2_vs_ZK2.md](A35_ZJ2_vs_ZK2.md) | LK diff between the two A35 builds: ~1 MB changed, BSS +0x1000, Knoxvault strings, hijack vector still present |
 | [A35_INCIDENT_1.md](A35_INCIDENT_1.md) | First exploit session: EL1 execution evidence and the `UL_KEYS` interrupted-download state |
 | [A35_INCIDENT_2.md](A35_INCIDENT_2.md) | MMU-off block I/O hangs the UFS ring; resolved by the MMU-on text stage-2 (§6) |
+| [A35_TZAR_RE.md](A35_TZAR_RE.md) | Decoding `tzar.img` (LZ4 legacy frame, 33 AArch64 TEE ELFs) and why it does not expose the EL3 eFuse ABI |
 | [A35_STRATEGY_C_SMP.md](A35_STRATEGY_C_SMP.md) | **Main execution doc:** LK MMU map, PXN cave failure, text stage-2 route, verified block read/write/flash engine, live preflight + full-image staging, text-resident SMP wrapper, Unicorn tests |
 | [KEY2_STATUS.md](KEY2_STATUS.md) | Done/left tables, hardware results, issue-tracker lessons, OTP read baseline, fuse payload self-test, irreducible unknowns, safety gates |
 | [FUSE_PATH_DESIGN.md](FUSE_PATH_DESIGN.md) | Fuse-path design: OTP ABI evidence, Strategy C (now hardware-proven), phased sequence with gates, open questions, go/no-go |
