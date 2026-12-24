@@ -149,6 +149,14 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   12-image re-signed BL op table + 38.7 MiB bundle with dev-aware simulated
   storage for dev 0/1/4 (38 frames); caught the `w24` dev-reuse bug and the
   verify-buffer/bundle overlap, both fixed.
+- **Item 5 (single-session ordering) Unicorn PASS (`tools/emu_fuse_flash.py`):**
+  mocked EL3 SMC (`0xc2001014`) models `0x16` (KEY2 write from `otp_data`),
+  `0x17` (enable), `0x101` (post-fuse state), then the MMU-on flash engine in
+  the SAME emulated session with no reboot. `fused=True` before first
+  `blk_bwrite`, 38/38 frames, all 12 images landed byte-for-byte. Three
+  fail-closed negatives (corrupted `otp_data`, bundle FNV mismatch, bad
+  op-table geometry) produce zero block writes. Pure emulation — no hardware,
+  no OTP/fuse writes; hardware fuse remains forbidden on the working phone.
 - Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
 
 **4. Text-resident SMP worker wrapper (item 3) built + emulated.**

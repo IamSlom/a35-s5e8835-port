@@ -391,3 +391,5 @@ address.
 | `tools/emu_stage2_write.py` | Unicorn check of the text writer + stage-2 write/readback/restore probe (PASS) |
 | `tools/emu_flash_engine.py` | Unicorn check of the text writer + RAM-op-table flash engine (PASS) |
 | `tools/emu_smp_text.py` | Unicorn check of the text-resident SMP getter wrapper + install payload (PASS) |
+| `tools/emu_flash_images.py` | Unicorn end-to-end emulation of the full 12-image re-signed BL flash (PASS) |
+| `tools/emu_fuse_flash.py` | Unicorn emulation of single-session `0x16`→`0x17`→`0x101`→flash ordering + fail-closed negatives (mocked EL3, PASS) |

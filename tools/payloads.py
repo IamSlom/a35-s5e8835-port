@@ -1318,6 +1318,42 @@ LIVE_ID_SMC = 0xC2001014
 LIVE_ID_MAGIC = 0x214C464552504449  # "IDPREFL!"
 
 
+def fuse_smc_sequence(smc=LIVE_ID_SMC, otp=0xE0002000,
+                      status=0xE0003000):
+    """Single-session fuse ordering payload for Unicorn emulation only.
+
+    Issues SMC 0x16 (write KEY2 using otp_data at `otp`), then 0x17 (enable),
+    then 0x101 (post-fuse observable readback), storing returns at `status`,
+    +8, +16.  Ends in a self-branch (emulator stops at that address).
+    NEVER run on hardware: this is for mocked-EL3 Unicorn tests.
+    """
+    return asm(f"""
+    {_imm64('x19', status)}
+    {_imm64('x20', smc)}
+    {_imm64('x21', otp)}
+    mov w1, #0x16
+    mov x0, x20
+    mov x2, x21
+    mov x3, xzr
+    smc #0
+    str x0, [x19]
+    mov w1, #0x17
+    mov x0, x20
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    str x0, [x19, #8]
+    mov w1, #0x101
+    mov x0, x20
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    str x0, [x19, #0x10]
+spin:
+    b spin
+    """)
+
+
 def live_identity_payload(version_addr=LIVE_ID_VERSION_ADDR,
                           smc=LIVE_ID_SMC, tx_fn=0xF480FE9C):
     """Read-only live identity payload (MMU-off EL1 reply context).
