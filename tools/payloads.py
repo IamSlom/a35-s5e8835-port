@@ -949,8 +949,13 @@ def stage2_flash_engine(op_table=FLASH_OP_TABLE, verify_buf=FLASH_VERIFY_BUF,
       magic "S2FLASH!"
       per op: save-read -> [status]; read-only -> [status, mismatch];
               write -> [write_status, read_status, mismatch]
-      final: [ops_done | (total_mismatch << 32)]
-    Then spins.  All callee-saved x19..x28 preserved by subroutines.
+      final (all ops OK): [ops_done | (total_mismatch << 32)]
+      FAIL CLOSED: on the first non-zero status or mismatch, streams
+              "S2ABORT!" then [(failing_op_index << 32) | reason]
+      (reason: 1 save-read status, 2 read-only status, 3 read-only mismatch,
+       4 write status, 5 verify read status, 6 verify mismatch) and HALTS
+      immediately - no further blk_bwrite calls.  Otherwise spins at end.
+    All callee-saved x19..x28 preserved by subroutines.
     """
     return BTI_JC + asm(f"""
     movz x9, #0xfe00
@@ -976,12 +981,17 @@ op_loop:
     mov w3, w20
     {_imm64('x9', blk_bread)}
     blr x9
-    mov x9, x0
+    mov x23, x0
+    mov x9, x23
     bl send_frame
+    cbnz w23, abort_save
     mov x9, x22
     add x10, x22, w20, uxtw
     bl ivac_range
     b op_next
+abort_save:
+    mov x28, #1
+    b op_abort
 not_save:
     tbz w21, #1, do_write
     // read-only compare
@@ -1004,7 +1014,15 @@ not_save:
     bl send_frame
     mov x9, x28
     bl send_frame
+    cbnz w23, abort_ro_status
+    cbnz w28, abort_ro_mismatch
     b op_next
+abort_ro_status:
+    mov x28, #2
+    b op_abort
+abort_ro_mismatch:
+    mov x28, #3
+    b op_abort
 do_write:
     mov x9, x22
     add x10, x22, w20, uxtw
@@ -1040,6 +1058,9 @@ op_report:
     bl send_frame
     mov x9, x19
     bl send_frame
+    cbnz w23, abort_write_status
+    cbnz w28, abort_read_status
+    cbnz w19, abort_mismatch
     add w27, w27, w19
 op_next:
     add w26, w26, #1
@@ -1048,6 +1069,21 @@ op_next:
 op_done:
     lsl x9, x27, #32
     orr x9, x9, x26
+    bl send_frame
+    b spin
+abort_write_status:
+    mov x28, #4
+    b op_abort
+abort_read_status:
+    mov x28, #5
+    b op_abort
+abort_mismatch:
+    mov x28, #6
+op_abort:
+    {_imm64('x9', 0x21544F4241323253)}   // "S2ABORT!"
+    bl send_frame
+    lsl x9, x26, #32
+    orr x9, x9, x28
     bl send_frame
 spin:
     b spin

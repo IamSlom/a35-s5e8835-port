@@ -109,6 +109,22 @@ def build_plan(bl, pit_path, keys_path, live_session=None):
     return bundle, op_blob, entries, checks, version
 
 
+def parse_live_frames(frames, expected_version):
+    """Parse 6 live-identity frames; return (ok, version, otp_selectors).
+
+    Fail closed on missing frames, bad magic, non-zero OTP read selectors,
+    or a build-version string different from `expected_version`.
+    """
+    values = [int.from_bytes(f, "little") if isinstance(f, (bytes, bytearray))
+              else f for f in frames]
+    if len(values) != 6 or values[0] != payloads.LIVE_ID_MAGIC:
+        return False, None, None
+    ver = (b"".join(v.to_bytes(8, "little") for v in values[4:6])
+           .split(b"\0", 1)[0].decode("ascii", "replace"))
+    otp = values[1:4]
+    return (all(v == 0 for v in otp) and ver == expected_version), ver, otp
+
+
 def live_identity(session, bl):
     """Read-only OTP baseline + LK version check; returns True/False."""
     code = payloads.live_identity_payload()
@@ -117,20 +133,13 @@ def live_identity(session, bl):
     if reply and reply[:4] != b"\x66\x00\x00\x00":
         frames.append(reply)
     frames = A._poll_frames(session, 6, tag="[id]", frames=frames)
-    values = [int.from_bytes(f, "little") for f in frames]
-    if len(values) != 6 or values[0] != payloads.LIVE_ID_MAGIC:
-        print("FAIL  live identity (no frames) - FAIL CLOSED", flush=True)
-        return False
-    ver = (b"".join(v.to_bytes(8, "little") for v in values[4:6])
-           .split(b"\0", 1)[0].decode("ascii", "replace"))
-    otp = values[1:4]
     _layout, images = signer.load_stock(bl, "s5e8835")
-    expected = signer.check(images, get("s5e8835"), cs.Keys.load(
-        ROOT / "keys-test")).get("version")
-    ok = all(v == 0 for v in otp) and ver == expected
+    expected = signer.check(images, get("s5e8835"),
+                            cs.Keys.load(ROOT / "keys-test")).get("version")
+    ok, ver, otp = parse_live_frames(frames, expected)
     print(f"{'PASS' if ok else 'FAIL'}  live identity         "
           f"version={ver!r} (expect {expected!r}) "
-          f"otp={[hex(v) for v in otp]}", flush=True)
+          f"otp={[hex(v) for v in otp] if otp else None}", flush=True)
     return ok
 
 

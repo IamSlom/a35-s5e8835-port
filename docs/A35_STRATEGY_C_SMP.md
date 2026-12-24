@@ -375,6 +375,10 @@ address.
      `0x1337c0de`, `SCTLR_EL1=0xc5183f`, `DAIF=0`, `CurrentEL=0x4`,
      `w0=0x1234`, slot `0xf493c980`). The text-resident PAC/BTI getter
      works MMU-on with the worker ABI and `[0xf4f00690]` points at text.
+   - **Fail-closed abort (`9d165b3`+):** on the first non-zero status or
+     verification mismatch the engine streams `"S2ABORT!"` +
+     `[(failing_op_index << 32) | reason]` (reasons 1..6) and HALTS before
+     any further `blk_bwrite`. `tools/emu_flash_errors.py` -> PASS all 6.
 4. Only after block write/readback is proven on hardware: design the flash
    phase and armed fuse run (still blocked on the sacrificial-device decision
    and the unresolved OTP `0x16/0x17` vs selector `1`/`0x1003` ABI question).
@@ -393,3 +397,6 @@ address.
 | `tools/emu_smp_text.py` | Unicorn check of the text-resident SMP getter wrapper + install payload (PASS) |
 | `tools/emu_flash_images.py` | Unicorn end-to-end emulation of the full 12-image re-signed BL flash (PASS) |
 | `tools/emu_fuse_flash.py` | Unicorn emulation of single-session `0x16`→`0x17`→`0x101`→flash ordering + fail-closed negatives (mocked EL3, PASS) |
+| `tools/emu_flash_errors.py` | Unicorn error-injection check of engine fail-closed abort (all 6 reasons, PASS) |
+| `tools/emu_preflight_failclosed.py` | Unicorn + host-gate check of live identity preflight fail-closed (PASS) |
+| `tools/emu_otp_abi.py` | Unicorn ABI self-check + 6 mocked-EL3 response hypotheses for `0x16`/`0x17` (PASS; EL3 image encrypted/unavailable) |
