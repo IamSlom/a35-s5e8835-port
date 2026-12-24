@@ -336,7 +336,11 @@ address.
      (`0xf4823974 lsl w3,w10,#9`, `0xf4850b74 mov w3,#0x200`).
      First hardware run used `count=1` and wrote/read exactly 1 byte
      (`0x53`, first byte of the pattern), all 5 statuses 0, original sector
-     all zeros, restore verified -> fixed to `count=0x200`.
+     all zeros, restore verified -> fixed to `count=0x200`. Second hardware
+     run with `count=0x200` succeeded: all 5 statuses 0, readback ==
+     `WRITE_PATTERN` (32 bytes), `match` low word = 1, restored == original
+     zeros; fixed a stale upper-4-bytes reporting bug in the match frame
+     (`str wzr,[sp,#0x7c]`, commit `08c15e6`).
    - Host derives `sector = start * 8` from the runtime PIT, refuses blocks<1
      or lun!=0; never writes CACHE or bootloader. Uses `_stage_and_stream`
      (40 x 0.5 s polling after arming).

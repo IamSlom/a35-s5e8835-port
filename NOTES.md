@@ -106,11 +106,17 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   without handshake to a live LOKE session.
 - `tools/emu_stage2_write.py` -> **PASS** (text copy, 16 frames, 5 block
   calls, pattern/filler, match=1, full 512-byte restore).
-- **First hardware run (`text-write-probe --resume`)**: all 5 block calls
-  returned status 0, original sector all zeros, restore verified, but
-  readback was `53 00 00 ...` and `match=0`: with `count=1` only 1 byte was
-  written/read (the `0x53` = 'S' first byte of `WRITE_PATTERN`). That
-  confirmed `count` is bytes, not sectors; fixed to `count=0x200`.
+- **First hardware run (`text-write-probe --resume`, `count=1`)**: all 5 block
+  calls returned status 0, original sector all zeros, restore verified, but
+  readback was `53 00 00 ...` and `match=0`: only 1 byte was written/read
+  (the `0x53` = 'S' first byte of `WRITE_PATTERN`). That confirmed `count` is
+  bytes, not sectors; fixed to `count=0x200`.
+- **Second hardware run (`text-write-probe`, `count=0x200`)**: all 5 statuses
+  0, readback == `WRITE_PATTERN` (full 32 bytes), `match` low word = 1,
+  restored == original (all zeros). Only a stale upper-4-bytes reporting bug
+  in frame 15 caused FAIL; fixed with `str wzr,[sp,#0x7c]` + host u32 mask
+  (`08c15e6`). **512-byte MMU-on `blk_bwrite` + readback + restore proven on
+  hardware.**
 - Exact command after reboot into Download Mode (COM5):
   ```powershell
   $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
