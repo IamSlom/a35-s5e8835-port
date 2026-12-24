@@ -1730,6 +1730,53 @@ halt:
     return code + bytes(blob_off - len(code)) + stage2
 
 
+def bl0_hmac_check(fld=0xC5400000, key=0xE0002000, pub=0xE0002100,
+                   result=0xE0003000, hook=0xF480FE00, tx_fn=0xF480FE9C):
+    """ARM64 BL0-style KEY2 HMAC check on `fld.bin` (Unicorn + crypto hook).
+
+    Computes footer = (u32[fld] * 512) - 0x938, calls `hook` to compute
+    HMAC-SHA512(KEY2, st1_pub[:136])[:32] into `result`, compares it with the
+    32-byte footer HMAC at footer+1812, and TXs one u64 frame (1 = match).
+    """
+    return asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    {_imm64('x19', fld)}
+    ldr w20, [x19]
+    mov x21, #0x200
+    mul w20, w20, w21
+    movz x22, #0x938
+    sub x20, x20, x22
+    add x22, x19, x20
+    add x23, x22, #1812
+    {_imm64('x0', pub)}
+    mov w1, #136
+    {_imm64('x2', key)}
+    {_imm64('x3', result)}
+    {_imm64('x9', hook)}
+    blr x9
+    {_imm64('x24', result)}
+    mov w25, #32
+    mov w26, #1
+cmp_loop:
+    ldrb w27, [x24], #1
+    ldrb w28, [x23], #1
+    cmp w27, w28
+    cset w29, eq
+    and w26, w26, w29
+    subs w25, w25, #1
+    b.ne cmp_loop
+    str x26, [sp]
+    mov x0, sp
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+spin:
+    b spin
+    """)
+
+
 def text_stage_payload(stage2, dest=TEXT_STAGE2_ADDR, payload_base=0xC5000000,
                        blob_off=0x400):
     """MMU-off reply payload: copy `stage2` into LK text, clean caches, enable
