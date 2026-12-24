@@ -66,8 +66,8 @@ Mode. Use a sacrificial A35 only.
 
 - A sacrificial Galaxy A35 5G (SM-A356B/E/U) running `A356EXXUBEZJ2`.
 - Stock `BL_stock.tar.md5` and `A35X_EUR_OPEN.pit` for that build.
-- `SVE-2026-3546-master` next to `a35-port` (it carries the `s5e8835` signing
-  profile).
+- `SVE-2026-3546-master` next to `a35-port` (the upstream PoC
+  `Gabriel2392/SVE-2026-3546`; it carries the `s5e8835` signing profile).
 - Python 3.12 with `capstone`, `keystone-engine`, `cryptography`, `lz4`,
   `pyserial`, `pyusb`, `pytest`.
 - The phone in Download Mode as a USB Serial Device on `COMx` (see
