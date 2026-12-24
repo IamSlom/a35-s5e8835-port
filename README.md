@@ -9,16 +9,21 @@ Download-mode research port of the public SVE-2026-3546 proof of concept
 > is a flashing or fusing service. Read `docs/KEY2_STATUS.md` before doing
 > anything on hardware.
 
-> **DO NOT FUSE YET.** The flash phase of the fuse payload is not viable on the
-> A35: block I/O from the MMU-off payload hangs the UFS ring
-> (`docs/A35_INCIDENT_2.md`). A fuse without a matching flash bricks the phone,
-> so no armed run may be attempted until an MMU-on execution context is
-> implemented and tested. `fuse_client.py` refuses `--armed` for this reason.
+> **DO NOT FUSE YET.** The flash phase of the fuse payload is still incomplete,
+> and the irreversible OTP ABI (`0x16`/`0x17` actually writing KEY2) and BL0
+> re-signed-chain acceptance are unknown on `s5e8835`. Block I/O from the
+> MMU-off reply payload hangs the UFS ring (`docs/A35_INCIDENT_2.md`), but
+> **MMU-on block reads are now proven** from our own code running in LK text
+> (`docs/A35_STRATEGY_C_SMP.md` section 5.1). A fuse without a matching flash
+> bricks the phone, so no armed run may be attempted until the flash phase is
+> implemented and tested on a sacrificial device. `fuse_client.py` refuses
+> `--armed` for this reason.
 
-Status (2026-12-23): EL1 execution proven on an A35, signing profile validated,
+Status (2026-12-24): EL1 execution proven on an A35, signing profile validated,
 AP re-sign validated, OTP read baseline captured, fuse-payload preflight
-self-tested, block I/O from the MMU-off payload shown not to work. No fuse was
-ever attempted from this work.
+self-tested, **MMU-on code execution and `blk_bread` proven from code written
+into LK's executable text** (status 0, first 32 bytes of `sboot.bin` echoed
+over USB). No fuse was ever attempted from this work.
 
 ---
 
@@ -46,18 +51,22 @@ on the device, zeros in the shipped tar). `ro.boot.bootloader` reports
 | EL1 code execution | payload runs at EL1, MMU off, and replies over USB | `A35EL1OK`, OTP scan, fuse-payload self-test |
 | Download protocol | LOKE handshake, PIT, op 102 staging, cursor-walk write into LK BSS | chain execution requires the BSS writes |
 | Session / TX map | `0xf4f0031e` session, `0xf4c48fa8`/`0fb0` TX trampolines | `docs/A35_PROTOCOL_MAP.md` |
+| MMU-on execution | MMU-off payload writes stage-2 into RO+X LK text padding `0xf493c980`, re-enables the MMU via `0xf481db4c`, and stage-2 runs with LK's page tables (`SCTLR_EL1=0xc5183f`, M=1, C=1) | `S2ALIVE!` + `SCTLR_EL1`/`TTBR0_EL1`/`TCR_EL1` frames; `tools/emu_stage2.py` PASS |
+| MMU-on block read | `blk_bread(0xc5400000, 0, 0x14000, 0x200)` returns status 0 and `firmware/sboot.bin[0:32]` byte-for-byte | `a35_exec.py text-blk-probe`, `docs/A35_STRATEGY_C_SMP.md` §5.1 |
+| Block I/O from MMU-off payload | **not viable MMU-off**: `blk_bwrite` and `blk_bread` hang the UFS ring; use the MMU-on text stage-2 instead | port dies, phone needs a power cycle; `docs/A35_INCIDENT_2.md` |
+| Strategy C SMP hook | worker callback `[0xf4f00690]` hook fires on hardware, but the BSS cave `0xf4ce2000` is PXN -> fault; text-resident wrapper is the remaining option | `docs/A35_STRATEGY_C_SMP.md` §§2-4, `tools/emu_smp.py` PASS |
 | Signing profile | `signer.py check` on stock BL -> `"ok": true` | `docs/A35_SIGNING_PORT.md` |
 | Re-signer | `android-resigner` A35 config; AP/CP/CSC re-sign validated | `AP_RESIGNED.tar.md5` |
 | Own key set | fresh keys, re-signed BL verifies, HMAC triangle closes | `docs/KEY2_STATUS.md` |
 | OTP read selectors | `0x101/0x112/0x113` return `0` (unfused baseline) | on-device |
 | Fuse payload self-test | preflight passes, SMC unreachable with arm word 0 | on-device |
-| Block I/O from payload | **not viable MMU-off**: `blk_bwrite` and `blk_bread` hang the UFS ring | port dies, phone needs a power cycle |
 
 ## What is left
 
 | Item | Type | Status |
 |---|---|---|
-| MMU-on execution context for the flash phase | build | not started - required before any fuse |
+| Stage-2 `blk_bwrite` on a disposable partition + readback | build | next step (MMU-on `blk_bread` is proven) |
+| Flash phase inside the proven MMU-on context | build | pending (required before any fuse) |
 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | unknown |
 | BL0 accepting the re-signed chain | **irreversible** | unknown |
 | Recovery path (EUB/test points) | planning | none known |
@@ -78,6 +87,13 @@ Details and gates: [`docs/KEY2_STATUS.md`](docs/KEY2_STATUS.md).
    clean (`0xf481d6e0`), a `ldp/br` gadget (`0xf4827a18`), LK's MMU-disable
    (`0xf481dba4`), which returns into **our payload at EL1, MMU off**
    (`0xc5000000`).
+5. With the MMU off, the payload writes a **stage-2** blob into LK's unused
+   RO+X text padding (`0xf493c980`, `0x680` zero bytes, unreferenced), cleans
+   caches, and branches to the `MMU_ENABLE` gadget (`0xf481db4c`) with
+   `x30 = 0xf493c980`. The gadget's `ret` lands on stage-2 with the MMU and
+   caches on, running under LK's existing page tables. From there the LK USB TX
+   (`0xf480fe9c`) and `blk_bread`/`blk_bwrite` are callable directly; this is
+   the first proven MMU-on block-read channel (`text-blk-probe`).
 
 ## Key addresses at a glance
 
@@ -87,7 +103,11 @@ Details and gates: [`docs/KEY2_STATUS.md`](docs/KEY2_STATUS.md).
 | Session object | `0xf4f0031e` |
 | TX trampoline (hijack slot) | `0xf4c48fa8` |
 | `CONTEXT_RESTORE` | `0xf493c8e0` |
-| `CLEAN_DCACHE` / `LDP_BR_X2` / `MMU_DISABLE` | `0xf481d6e0` / `0xf4827a18` / `0xf481dba4` |
+| `CLEAN_DCACHE` / `LDP_BR_X2` / `MMU_DISABLE` / `MMU_ENABLE` | `0xf481d6e0` / `0xf4827a18` / `0xf481dba4` / `0xf481db4c` |
+| LK text (EL1 RO+X) | `0xf4800000 .. 0xf4944c28` |
+| Text stage-2 destination | `0xf493c980` (`0x680` zero padding) |
+| BSS cave `0xf4ce2000` | RW, **PXN** - do not execute code there |
+| SMP getter slot (Strategy C hook) | `0xf4f00690` (orig `0xf4864b4c`) |
 | Payload staging (big RX) | `0xc5000000` |
 | `blk_bread` / `blk_bwrite` | `0xf4847ba0` / `0xf4847d9c` |
 | Param image / item 4 | `0xf4c7d6b4` / `0xf4c7d8c4` |
@@ -104,10 +124,12 @@ tools/lk.py                capstone-based LK analysis helper
 tools/find_lk.py           s5e8835 resolver probe (from yuki493)
 tools/probe2.py            extra resolver rows (control_fns, block wrappers)
 tools/analysis*.py         the searches that resolved each address
-tools/payloads.py          keystone-assembled A35 payloads
+tools/payloads.py          keystone-assembled A35 payloads + text stage-2
+tools/emu_stage2.py        Unicorn check of the MMU-off writer + MMU-on stage-2 (PASS)
+tools/emu_smp.py           Unicorn check of the SMP worker wrapper (PASS)
 tools/fuse_payload.py      the A35 fuse/flash payload generator
 tools/fuse_client.py       fail-closed fuse driver (self-test by default)
-tools/a35_exec.py          non-destructive download-mode client
+tools/a35_exec.py          non-destructive download-mode client (incl. text-blk-probe)
 tools/sign_bl.py etc.      see the upstream SVE-2026-3546 checkout
 ```
 
@@ -130,6 +152,11 @@ python SVE-2026-3546-master\signer\signer.py check BL_*.tar.md5 --soc s5e8835
 # build the fuse payload, then run the no-fuse self-test on a phone in Download Mode
 python a35-port\tools\fuse_payload.py
 python a35-port\tools\fuse_client.py --port COMx --images uh.bin
+
+# MMU-on text stage-2 probe (read-only: blk_bread status + sboot.bin head)
+# requires a fresh Download Mode boot; the stage-2 spins at the end, so
+# power-cycle into Download Mode afterwards
+python a35-port\tools\a35_exec.py --port COMx text-blk-probe
 ```
 
 ## Safety and scope
@@ -146,11 +173,12 @@ python a35-port\tools\fuse_client.py --port COMx --images uh.bin
 
 1. This README
 2. [`docs/KEY2_STATUS.md`](docs/KEY2_STATUS.md) - what is done, what is left, the risks
-3. [`docs/A35_PROTOCOL_MAP.md`](docs/A35_PROTOCOL_MAP.md) - how the exploit works
-4. [`docs/A35_RESOLVER_ZJ2.md`](docs/A35_RESOLVER_ZJ2.md) - the resolver rows
-5. [`docs/A35_SIGNING_PORT.md`](docs/A35_SIGNING_PORT.md) - the signing pipeline
-6. [`docs/A35_INCIDENT_1.md`](docs/A35_INCIDENT_1.md) / [`A35_INCIDENT_2.md`](docs/A35_INCIDENT_2.md) - what happened on hardware
-7. [`docs/WINDOWS_TRANSPORT.md`](docs/WINDOWS_TRANSPORT.md) / [`docs/ODIN_RECOVERY.md`](docs/ODIN_RECOVERY.md) - host setup and recovery
+3. [`docs/A35_STRATEGY_C_SMP.md`](docs/A35_STRATEGY_C_SMP.md) - MMU map, Strategy C, and the verified text stage-2 route
+4. [`docs/A35_PROTOCOL_MAP.md`](docs/A35_PROTOCOL_MAP.md) - how the exploit works
+5. [`docs/A35_RESOLVER_ZJ2.md`](docs/A35_RESOLVER_ZJ2.md) - the resolver rows
+6. [`docs/A35_SIGNING_PORT.md`](docs/A35_SIGNING_PORT.md) - the signing pipeline
+7. [`docs/A35_INCIDENT_1.md`](docs/A35_INCIDENT_1.md) / [`A35_INCIDENT_2.md`](docs/A35_INCIDENT_2.md) - what happened on hardware
+8. [`docs/WINDOWS_TRANSPORT.md`](docs/WINDOWS_TRANSPORT.md) / [`docs/ODIN_RECOVERY.md`](docs/ODIN_RECOVERY.md) - host setup and recovery
 
 ## Glossary
 
