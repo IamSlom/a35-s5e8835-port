@@ -1202,8 +1202,11 @@ def action_text_dev_probe(port, trace=False, resume=False):
     bl = fuse_client.load_bl(
         HERE.parent / "work" / "BL_stock_RESIGNED.tar.md5")
     sboot = (HERE.parent / "firmware" / "sboot.bin").read_bytes()[:32]
+    # Device is stock/unfused: FLD matches stock fld.bin; our re-signed fld.bin
+    # differs at +4 (CRC) because of the new ST1 signature.
+    stock_fld = (HERE.parent / "firmware" / "bl_zj2" / "fld.bin").read_bytes()[:32]
     targets = [(0, 0x14000, "BOOTLOADER", sboot),
-               (1, 0, "FLD/fld.bin", bl["fld.bin"][:32]),
+               (1, 0, "FLD/fld.bin (stock)", stock_fld),
                (4, 0, "LDFW/ldfw.img", bl["ldfw.img"][:32]),
                (4, 0x4000, "TZSW/tzsw.img", bl["tzsw.img"][:32])]
     stage2 = payloads.stage2_dev_probe([(d, s) for d, s, _, _ in targets])
