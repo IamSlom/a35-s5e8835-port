@@ -341,6 +341,10 @@ address.
      `WRITE_PATTERN` (32 bytes), `match` low word = 1, restored == original
      zeros; fixed a stale upper-4-bytes reporting bug in the match frame
      (`str wzr,[sp,#0x7c]`, commit `08c15e6`).
+   - **Flash engine hardware PASS (2026-12-24, `text-flash-test`, `445111a`):**
+     20/20 frames OK, 7 ops (save, 4 verified 0x200-byte writes, restore,
+     read-only compare), all statuses/mismatches 0, final `ops_done=7`,
+     `fmp_selftest` restored. EMS: `start` sectors, `count` bytes.
    - Host derives `sector = start * 8` from the runtime PIT, refuses blocks<1
      or lun!=0; never writes CACHE or bootloader. Uses `_stage_and_stream`
      (40 x 0.5 s polling after arming).

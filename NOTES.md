@@ -138,7 +138,9 @@ into Odin/Download Mode gives a fresh one-shot handshake.
   pattern at `0xc6000000` and a 7-op table at `0xc8000000` for `fmp_selftest`,
   then runs save → 4 verified 0x200 B writes → restore → read-only compare;
   expects 20 frames. `tools/emu_flash_engine.py` -> **PASS** (20/20 frames,
-  12 block calls, full restore).
+  12 block calls, full restore). **Hardware PASS (2026-12-24,
+  	ext-flash-test):** 20/20 frames OK, 7 ops, all statuses/mismatches 0,
+  ops_done=7, target restored; foundation for the real flash phase.
 - Safe: only disposable `fmp_selftest`, restored at the end; no OTP/fuse.
 
 **4. Then the text-resident SMP worker wrapper** (`[0xf4f00690]` -> text

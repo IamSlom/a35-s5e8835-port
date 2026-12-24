@@ -66,7 +66,7 @@ on the device, zeros in the shipped tar). `ro.boot.bootloader` reports
 | Item | Type | Status |
 |---|---|---|
 | Stage-2 `blk_bwrite` on a disposable partition + readback | build | **Proven on hardware** (`text-write-probe`, 512B write/readback/restore, all statuses 0; match-frame zeroing fixed in `08c15e6`) |
-| Flash phase inside the proven MMU-on context | build | RAM-op-table flash engine built + Unicorn PASS (`text-flash-test`, `emu_flash_engine.py`); scratch hardware test pending, real signed-image op table not yet built |
+| Flash phase inside the proven MMU-on context | build | **Hardware PASS** (`text-flash-test`: 20/20 frames, 7 ops, all statuses/mismatches 0, target restored); real signed-image op table not yet built |
 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | unknown |
 | BL0 accepting the re-signed chain | **irreversible** | unknown |
 | Recovery path (EUB/test points) | planning | none known |
