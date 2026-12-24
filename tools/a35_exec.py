@@ -1132,11 +1132,12 @@ def action_text_flash_test(port, trace=False, part_name=b"fmp_selftest",
     frames = _stage_and_stream(session, payload, len(want), tag="[s2f]",
                                extra=[(payloads.FLASH_DATA_BASE, pattern),
                                       (payloads.FLASH_OP_TABLE, op_blob)])
-    for idx, (got, exp) in enumerate(zip(frames, want)):
+    values = [int.from_bytes(f, "little") for f in frames]
+    for idx, (got, exp) in enumerate(zip(values, want)):
         print(f"[s2f] frame {idx:2}: {got:#018x} "
               f"{'OK' if got == exp else f'WANT {exp:#018x} FAIL'}",
               flush=True)
-    ok = frames == want
+    ok = values == want
     print(f"[s2f] {'PASS - MMU-on flash engine verified and restored' if ok else 'FAIL'}"
           f" ({len(frames)}/{len(want)} frames)", flush=True)
     return 0 if ok else 1
