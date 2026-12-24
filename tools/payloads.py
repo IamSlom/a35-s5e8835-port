@@ -1354,6 +1354,51 @@ LIVE_ID_SMC = 0xC2001014
 LIVE_ID_MAGIC = 0x214C464552504449  # "IDPREFL!"
 
 
+def a35_fuse_smc_sequence(smc=LIVE_ID_SMC, otp=0xE0002000,
+                          status=0xE0003000):
+    """A35-correct KEY2 SMC ordering payload (for mocked-EL3 Unicorn only).
+
+    From A35 LK's `[OTP]` string → SMC mapping (`docs/A35_KEY2_ABI.md`):
+      0x1   ROM_SECURE_BOOT_KEY program (x2 = 0xa0-byte otp_data)
+      0x2   USE_ROM_SEC_BOOT_KEY program (enable)
+      0x100 ROM_SECURE_BOOT_KEY check (w8 = 0x00030213)
+      0x101 USE_ROM_SEC_BOOT_KEY read
+    NEVER run on hardware: mocked-EL3 Unicorn validation only.
+    """
+    return asm(f"""
+    {_imm64('x19', status)}
+    {_imm64('x20', smc)}
+    {_imm64('x21', otp)}
+    mov w1, #0x1
+    mov x0, x20
+    mov x2, x21
+    mov x3, xzr
+    smc #0
+    str x0, [x19]
+    mov w1, #0x2
+    mov x0, x20
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    str x0, [x19, #8]
+    {_imm64('x8', 0x00030213)}
+    mov w1, #0x100
+    mov x0, x20
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    str x0, [x19, #0x10]
+    mov w1, #0x101
+    mov x0, x20
+    mov x2, xzr
+    mov x3, xzr
+    smc #0
+    str x0, [x19, #0x18]
+spin:
+    b spin
+    """)
+
+
 def fuse_smc_sequence(smc=LIVE_ID_SMC, otp=0xE0002000,
                       status=0xE0003000):
     """Single-session fuse ordering payload for Unicorn emulation only.

@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Generate the A35 (s5e8835) KEY2 fuse + BL flash payload.
+"""Generate the A35 (s5e8835) fuse/flash payload.
+
+WARNING (2026-12-24): this legacy generator uses M35/upstream selectors
+`0x16`/`0x17` and a 192-byte `otp_data`.  A35 LK's own `[OTP]` string ->
+SMC mapping (`docs/A35_KEY2_ABI.md`) proves A35 uses:
+  0x1   ROM_SECURE_BOOT_KEY program (0xa0-byte otp_data, x2=&otp_data)
+  0x2   USE_ROM_SEC_BOOT_KEY program (enable)
+  0x100 ROM_SECURE_BOOT_KEY check, 0x101 USE_ROM_SEC_BOOT_KEY read
+Do NOT use this legacy payload on A35 hardware.  See `tools/emu_a35_key2_abi.py`.
 
 Layout (DRAM, staged by the host through the download-mode write primitive):
 
