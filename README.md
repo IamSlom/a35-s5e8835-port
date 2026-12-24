@@ -55,7 +55,6 @@ on the device, zeros in the shipped tar). Live LK version was confirmed as
 > phone with no boot, no USB and no Download Mode. Running this on the working
 > phone is not a supported use.
 
-### 1. Requirements
 
 ## What has been established (hardware PASS)
 
