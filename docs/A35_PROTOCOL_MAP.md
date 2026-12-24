@@ -255,6 +255,39 @@ Characterisation of the callbacks:
 
 So the v3 callback table is job bookkeeping, not a rich hijack surface.
 
+### 8.3 v3 SMP parallel-download worker (2026-12-24)
+
+The parallel-download worker is the Strategy C hook target
+(`A35_STRATEGY_C_SMP.md` for full detail). Globals at `0xf4f0057c` (registered
+flag), `0xf4f00620` (worker table) and the callback table:
+
+```
+0xf4f00670 -> 0xf493c134  PSCI CPU_ON wrapper (SMC 0xC4000003), called with
+                           x0 = 0xf48c061c (worker entry)
+0xf4f00678 -> 0xf4864ce0  job verify callback  (called at 0xf48c0740)
+0xf4f00680 -> 0xf4864d98  queue/tail helper    (branch at 0xf48c05dc)
+0xf4f00688 -> 0xf4864c94  job getter [x0+0x20](called at 0xf48c0808)
+0xf4f00690 -> 0xf4864b4c  job getter [x0+0x28](called at 0xf48c0750)
+```
+
+`v3_smp_register` (`0xf48c08d0`) is called from `parallel_download_init`
+(`0xf4864e20`), itself called from the download handler at `0xf48639c4`
+(strings `parallel_download_init`, `%s: fallback to normal download`). The
+register call is once per boot (flag `0xf4f0057c`). Secondary cores enter at
+`0xf493c070`, which does VBAR + stack + `0xf4821e54` (core init) then tail-calls
+`[0xf4f032b0]` via `0xf493c254`.
+
+The `dump` flow over COM is two processes: `dump-arm ADDR LEN` (stages the
+`mem_dump` payload and arms the trampoline) then `dump-trigger ADDR LEN`
+(fresh process, sends `102/0` once, then only reads frames). Do not re-send
+`102/0` between frames: it wedges the second TX. The payload spins at the end,
+so reboot into Download Mode afterwards.
+
+`scan-key`/`scan-trigger` use the same two-process pattern; the scanner accepts
+`--values HEX[,HEX]` and `--mask32` (compare low 32 bits for PAC-signed
+pointers) and prints `((pattern_index+1)<<32)|address` hits plus an end marker
+`0xffffffffffffffff`.
+
 ## 9. Useful LK helpers
 
 | Helper | Address |

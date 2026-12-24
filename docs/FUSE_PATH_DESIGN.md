@@ -90,12 +90,21 @@ verification keys are not in LK RAM, they live in EL3.
 Strategy C (code execution in a real LK thread context) or the fuse cannot be
 combined with a matching flash.
 
-### 4.3 Strategy C - in-thread hook
+### 4.3 Strategy C - in-thread hook (now the primary route)
 
-Hijack a callback that runs in a worker thread, then do block I/O there.
-Not viable yet: the v3 callbacks are getters (`A35_PROTOCOL_MAP.md`).
+Hijack a callback that runs in a real LK thread with the MMU on, then do block
+I/O there.
 
-**Recommendation: Strategy B**, with Strategy C as future work.
+**2026-12-24: the hook surface was found.** The v3 SMP parallel-download worker
+is set up during ordinary download sessions and its dispatch pointers sit in
+writable BSS at `0xf4f00670..0xf4f00698` (plain, unsigned). Worker loop calls
+them at `0xf48c0b04`, `0xf48c0740`, `0xf48c0750`, `0xf48c0808`. The plan:
+overwrite `[0xf4f00690]` (the getter `0xf4864b4c`) with a wrapper at
+`0xf4ce2000`, trigger a download transfer, and prove execution with a marker.
+Wrapper and `smp-hook` action are built and emulated; hardware run pending.
+Details: `A35_STRATEGY_C_SMP.md`.
+
+**Recommendation: Strategy C** (the only route left; Strategy B is dead).
 
 ## 5. Proposed sequence (Strategy B)
 

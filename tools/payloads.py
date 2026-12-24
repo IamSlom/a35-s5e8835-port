@@ -376,6 +376,25 @@ def wrap_marker(cave):
     """
 
 
+def smp_marker_wrapper(marker_addr=0xF4F00400, value=0x1337C0DE):
+    """Drop-in replacement for the SMP worker getter 0xf4864b4c.
+
+    Writes `value` to `marker_addr` (EL1, SMP worker thread context), then
+    returns the same value as the original getter: ldr w0, [x0, #0x28].
+    """
+    lo = value & 0xFFFF
+    hi = (value >> 16) & 0xFFFF
+    return f"""
+    movz x9, #{marker_addr & 0xFFFF:#x}
+    movk x9, #{(marker_addr >> 16) & 0xFFFF:#x}, lsl #16
+    movz w10, #{lo:#x}
+    movk w10, #{hi:#x}, lsl #16
+    str w10, [x9]
+    ldr w0, [x0, #0x28]
+    ret
+    """
+
+
 def slot_names():
     """TX the first 8 bytes of every device-node name in the sd array."""
     return """

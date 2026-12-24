@@ -25,7 +25,10 @@
 | OTP read selectors on A35 | `0x101`/`0x112`/`0x113` return `0` (unfused baseline, read-only) |
 | Fuse payload self-test on A35 hardware | preflight passed (`marker 0x110`), `smc16 = smc17 = 0` - the SMC was never reachable with the arm word 0 |
 | Block I/O from an MMU-off payload | **NOT viable on A35**: `blk_bwrite` and `blk_bread` both hang the UFS ring (USB port dies, phone needs a power cycle). No persistent write was made (the target was the disposable CACHE partition) |
-| LK memory dump channel | payload reads LK memory and streams it over USB in 8-byte chunks (`a35_exec.py dump ADDR LEN`); first capture at `0xf4f00660` |
+| LK memory dump channel | payload reads LK memory and streams it over USB in 8-byte chunks; the COM flow is `dump-arm` + `dump-trigger` (fresh process, trigger sent once) |
+| ST2 verification key location | **not in LK RAM**: runtime scan of all BSS for BE `x`, LE-limb `x`, BE `y` returned no hits -> keys live in EL3 -> Strategy B impossible |
+| v3 SMP worker dispatch table | runtime dump of `0xf4f00620..0xf4f00698` (2026-12-24); callbacks at `0xf4f00670..0xf4f00690` are writable BSS pointers used in ordinary download sessions (`A35_STRATEGY_C_SMP.md`) |
+| Strategy C hook | wrapper at `0xf4ce2000` + `smp-hook` action + Unicorn check built; **first hardware run pending reboot** |
 | Fresh key set + HMAC triangle | generated locally (`a35-port/keys-test`), BL re-signed with it, `check ok: True` against our own public keys, `HMAC(KEY2, st1_pub[:136])[:32] == fld` footer |
 | Re-signed BL produced offline | `BL_..._RESIGNED.tar.md5` (test keys, do not flash) |
 | Stock BL + PIT archived | `a35-port/firmware/` |
@@ -34,7 +37,7 @@
 
 | # | Item | Type | What exactly |
 |---|---|---|---|
-| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. **Open:** the flash phase cannot run from the MMU-off payload on A35 (UFS ring hangs on `blk_bwrite`/`blk_bread`), so it needs an MMU-on execution context (mapped executable memory) before any fuse is attempted. |
+| 1 | A35 fuse payload | build | The preflight/report part is built and self-tested. **Open:** the flash phase needs an MMU-on execution context. Strategy C hook found (`A35_STRATEGY_C_SMP.md`): hijack `[0xf4f00690]` -> wrapper in `CODE_CAVE`, run `smp-hook` + `read 0xf4f00400 4` after reboot to confirm, then block I/O from the worker context. |
 | 2 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | Unknown on s5e8835. EL3 may reject the write, or a non-zero return may not mean "nothing happened". Only one real attempt exists (M35) and it bricked the device. |
 | 3 | BL0 accepting the re-signed `fld.bin` | **irreversible** | Unknown. After the fuse, BL0 verifies `fld.bin` with KEY2; if our ST1 HMAC/signature chain is wrong the phone cannot boot and Download Mode is gone. |
 | 4 | Recovery path (EUB/test points) | planning | No reliable path is known for A35. Without one, any post-fuse failure is a hard brick. |
