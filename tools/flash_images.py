@@ -145,6 +145,7 @@ def live_identity(session, bl):
 
 def stage_verify(session, bundle, op_blob):
     """Stage bundle + op table + read-only FNV32 verifier; check RAM hashes."""
+    session.enter_compressed()  # reset decompressor cursor to OUT_BASE
     stage2 = payloads.stage2_stage_verify(
         F.BUNDLE_ADDR, len(bundle), payloads.FLASH_OP_TABLE, len(op_blob))
     payload = payloads.text_stage_payload(stage2)
@@ -204,6 +205,8 @@ def main():
                     help="stage full bundle + op table and verify FNV32 in RAM")
     ap.add_argument("--flash", action="store_true",
                     help="always refused (use fuse_client.py --armed)")
+    ap.add_argument("--resume", action="store_true",
+                    help="attach to a live LOKE session without handshake")
     args = ap.parse_args()
 
     if args.flash:
@@ -214,9 +217,19 @@ def main():
     if not (args.preflight or args.stage_verify):
         args.preflight = True
 
-    session = A.Session(args.port) if args.port else None
-    if session:
-        session.handshake()
+    session = None
+    if args.port:
+        if args.resume:
+            session = A.Session.__new__(A.Session)
+            session.d = A.SerialDev(args.port)
+            session.trace = False
+            session.scratch = (8, 0x64)
+            session.invoke = session.scratch
+            session.pit = b""
+            session.read_pit()
+        else:
+            session = A.Session(args.port)
+            session.handshake()
 
     if args.preflight:
         if not session:

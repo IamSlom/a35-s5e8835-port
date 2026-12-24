@@ -112,8 +112,8 @@ def otp_data(armed, key_path):
 def stage(session, blobs):
     cursor = 0
     for addr, blob in blobs:
-        for off in range(0, len(blob), A.BIG_BLOCK - 0x10):
-            chunk = blob[off:off + A.BIG_BLOCK - 0x10]
+        for off in range(0, len(blob), 0x7FFF0):
+            chunk = blob[off:off + 0x7FFF0]
             cursor = session.write_mem(cursor, addr + off, chunk)
     return cursor
 

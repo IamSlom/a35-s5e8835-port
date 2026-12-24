@@ -66,7 +66,7 @@ on the device, zeros in the shipped tar). `ro.boot.bootloader` reports
 | Item | Type | Status |
 |---|---|---|
 | Stage-2 `blk_bwrite` on a disposable partition + readback | build | **Proven on hardware** (`text-write-probe`, 512B write/readback/restore, all statuses 0; match-frame zeroing fixed in `08c15e6`) |
-| Flash phase inside the proven MMU-on context | build | **Hardware PASS** (`text-flash-test`: 20/20 frames, 7 ops, all statuses/mismatches 0, target restored); real signed-image op table not yet built |
+| Flash phase inside the proven MMU-on context | build | **Hardware PASS** (`text-flash-test`: 20/20 frames, 7 ops restored; `--preflight` live identity/PIT PASS; `--stage-verify` staged full 38.7 MiB bundle + op table with RAM FNV32 PASS; 13/13 Unicorn emulations PASS). Real signed-image flash refused on working phone. |
 | Text-resident SMP worker wrapper | build | **Hardware PASS** (`smp-text-hook`: 7/7 frames, marker `0x1337c0de`, EL1 MMU-on, `w0=0x1234`, `[0xf4f00690]=0xf493c980`) |
 | `0x16`/`0x17` actually writing KEY2 | **irreversible** | unknown |
 | BL0 accepting the re-signed chain | **irreversible** | unknown |

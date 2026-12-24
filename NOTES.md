@@ -8,6 +8,13 @@ Read this first, then `docs/A35_STRATEGY_C_SMP.md`.
   live PIT 49 partitions matching local, signatures/HMAC triangle/otp_data,
   12-image op table geometry OK. PREFLIGHT OK, nothing written. Phone wedged
   by the identity payload's spin -> reboot into Odin for `--stage-verify`.
+- **Hardware PASS (`flash_images.py --stage-verify --resume --port COM5`,
+  2026-12-24):** staged the complete 0x24f2358-byte re-signed BL bundle at
+  `0xc5300000` + 0x1a0-byte op table at `0xc8000000` + read-only MMU-on FNV32
+  verifier in LK text; 5/5 frames (`"S2STGOK!"`, fnv_bundle `0xcda02db9`,
+  fnv_ops `0xa2d865a4`, lengths `0x24f2358`/`0x1a0`) exactly match the offline
+  plan. NO `blk_bwrite`, NO OTP write, NO flash. Every reversible piece of
+  items 1–5 is now hardware-verified; phone wedged by verifier's spin (reboot).
 
 ## Current state (2026-12-24, after the last action)
 
