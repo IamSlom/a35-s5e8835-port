@@ -119,7 +119,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trace", action="store_true",
                     help="print stage transitions and SMC/block traces")
-    ap.add_argument("--fault", choices=("bad_crc", "write_err"),
+    ap.add_argument("--fault",
+                    choices=("bad_crc", "smc1_reject", "smc2_reject",
+                             "smc1_nonzero_fused", "write_err", "write_err_last",
+                             "readback_mismatch", "bl0_hmac_fail"),
                     help="inject a negative case")
     args = ap.parse_args()
 
@@ -190,7 +193,7 @@ def main():
                 arr.extend(bytes(off + len(data) - len(arr)))
             arr[off:off + len(data)] = data
 
-    state = {"frames": [], "smcs": [], "blk_writes": 0,
+    state = {"frames": [], "smcs": [], "blk_writes": 0, "blk_reads": 0,
              "key_written": False, "use_enabled": False,
              "lk_structs": [], "bl0_frame": None, "stage": "init",
              "check_only": False}
@@ -249,12 +252,17 @@ def main():
                       and struct.unpack_from("<I", data, 0x84)[0]
                       == zlib.crc32(key) & 0xFFFFFFFF
                       and not any(data[0x20:0x80]) and not any(data[0x88:]))
-                if ok:
+                if args.fault == "smc1_nonzero_fused":
+                    # Worst case: EL3 returns an error but still burned KEY2.
+                    ret = 0xFFFFFFFF
+                    if not state["check_only"]:
+                        state["key_written"] = True
+                elif ok and args.fault != "smc1_reject":
                     ret = 0
                     if not state["check_only"]:
                         state["key_written"] = True
             elif sel == 0x2 and x0 == payloads.LIVE_ID_SMC and x2 == 0 and x3 == 0:
-                if state["key_written"]:
+                if state["key_written"] and args.fault != "smc2_reject":
                     ret = 0
                     if not state["check_only"]:
                         state["use_enabled"] = True
@@ -285,25 +293,36 @@ def main():
                 arr.extend(bytes(off + count - len(arr)))
             if address == BLK_BWRITE:
                 state["blk_writes"] += 1
-                if args.fault == "write_err" and state["blk_writes"] == 4:
+                if ((args.fault == "write_err" and state["blk_writes"] == 4)
+                        or (args.fault == "write_err_last"
+                            and state["blk_writes"] == len(entries))):
                     uc.reg_write(UC_ARM64_REG_W0, 0xFFFFFFFF)
-                    trace(f"injected blk_bwrite error at write #{4}")
+                    trace(f"injected blk_bwrite error at write #{state['blk_writes']}")
                 else:
                     arr[off:off + count] = bytes(uc.mem_read(buf, count))
+                    uc.reg_write(UC_ARM64_REG_W0, 0)
             else:
-                uc.mem_write(buf, bytes(arr[off:off + count]))
-            uc.reg_write(UC_ARM64_REG_W0, 0)
+                state["blk_reads"] += 1
+                data = bytearray(arr[off:off + count])
+                if args.fault == "readback_mismatch" and state["blk_reads"] == 6:
+                    data[0] ^= 1
+                    trace("injected readback mismatch at verify read #6")
+                uc.mem_write(buf, bytes(data))
+                uc.reg_write(UC_ARM64_REG_W0, 0)
         elif address == TX_FN:
             ptr, n = uc.reg_read(UC_ARM64_REG_X0), uc.reg_read(UC_ARM64_REG_X1)
             frame = int.from_bytes(bytes(uc.mem_read(ptr, n)), "little")
             state["frames"].append(frame)
             if state["stage"] == "bl0_check":
                 trace(f"BL0 frame={frame:#x} (total {len(state['frames'])})")
+            positive = args.fault in (None, "bl0_hmac_fail")
             if state["stage"] == "bl0_check" or (
                     state["stage"] == "mmu_enabled"
-                    and (len(state["frames"]) >= 2 + 1 + 3 * len(entries) + 1
-                         or (len(state["frames"]) >= 2
-                             and state["frames"][-2] == ABORT))):
+                    and ((len(state["frames"]) >= 2
+                         and state["frames"][-2] == ABORT)
+                        or (positive
+                            and len(state["frames"])
+                            >= 2 + 1 + 3 * len(entries) + 1))):
                 uc.emu_stop()
 
     mu.hook_add(UC_HOOK_CODE, hook)
@@ -330,6 +349,10 @@ def main():
 
     # --- Stage 3: BL0-style HMAC check on re-signed fld.bin ---
     signed_fld = F.load_bl(ROOT / "work" / "BL_stock_RESIGNED.tar.md5")["fld.bin"]
+    if args.fault == "bl0_hmac_fail":
+        corrupt = bytearray(signed_fld)
+        corrupt[0x36C8 + 1812] ^= 1
+        signed_fld = bytes(corrupt)
     mu.mem_write(FLD_BUF, signed_fld)
     mu.mem_write(BL0_CODE, bl0_code)
     state["stage"] = "bl0_check"
@@ -346,29 +369,61 @@ def main():
     # Stage 3 appends one BL0 HMAC frame at the end; split it off.
     bl0_frame = state["frames"][-1] if state["frames"] else None
     flash_frames = state["frames"][:-1]
+    positive = (flash_frames == want
+                and state["key_written"] and state["use_enabled"]
+                and state["blk_writes"] == len(entries)
+                and len(state["lk_structs"]) >= 2
+                and state["lk_structs"][0] == ABI.a35_otp_data(key)
+                and state["lk_structs"][1] == ABI.a35_otp_data(key))
+
     if args.fault == "bad_crc":
         ok = (flash_frames[:1] == [0xFFFFFFFF] and not state["key_written"]
               and state["blk_writes"] == 0 and bl0_frame == 1)
+    elif args.fault == "smc1_reject":
+        ok = (flash_frames[:1] == [0xFFFFFFFF] and not state["key_written"]
+              and not state["use_enabled"] and state["blk_writes"] == 0
+              and bl0_frame == 1)
+    elif args.fault == "smc2_reject":
+        ok = (flash_frames[:2] == [0, 0xFFFFFFFF] and state["key_written"]
+              and not state["use_enabled"] and state["blk_writes"] == 0
+              and bl0_frame == 1)
+    elif args.fault == "smc1_nonzero_fused":
+        ok = (flash_frames[:1] == [0xFFFFFFFF] and state["key_written"]
+              and not state["use_enabled"] and state["blk_writes"] == 0
+              and bl0_frame == 1)
     elif args.fault == "write_err":
         n = 2 + 1 + 3 * 4 + 2
         ok = (state["blk_writes"] == 4 and len(state["frames"]) == n + 1
               and flash_frames[-2] == ABORT and bl0_frame == 1)
-    else:
-        ok = (flash_frames == want
+    elif args.fault == "write_err_last":
+        ok = (state["blk_writes"] == len(entries)
               and state["key_written"] and state["use_enabled"]
-              and state["blk_writes"] == len(entries)
-              and len(state["lk_structs"]) >= 2
-              and state["lk_structs"][0] == ABI.a35_otp_data(key)
-              and state["lk_structs"][1] == ABI.a35_otp_data(key)
+              and flash_frames[:2] == [0, 0] and flash_frames[-2] == ABORT
               and bl0_frame == 1)
+    elif args.fault == "readback_mismatch":
+        ok = (state["blk_writes"] == 6 and flash_frames[:2] == [0, 0]
+              and flash_frames[-2] == ABORT and bl0_frame == 1)
+    elif args.fault == "bl0_hmac_fail":
+        ok = positive and bl0_frame == 0
+    else:
+        ok = positive and bl0_frame == 1
+
+    expected_good = {
+        None: len(entries),
+        "bl0_hmac_fail": len(entries),
+        "write_err_last": len(entries) - 1,
+        "write_err": 3,
+        "readback_mismatch": 6,
+    }.get(args.fault, 0)
     data_ok = True
-    if not args.fault:
-        for src, sector, count, lun, name in entries:
-            got = bytes(storage[lun][sector * 512:sector * 512 + count])
-            exp = bundle[src - F.BUNDLE_ADDR:src - F.BUNDLE_ADDR + count]
-            if got != exp:
-                data_ok = False
-                print(f"  DATA MISMATCH {name} dev={lun} sector={sector:#x}")
+    for i, (src, sector, count, lun, name) in enumerate(entries):
+        if i >= expected_good:
+            continue
+        got = bytes(storage[lun][sector * 512:sector * 512 + count])
+        exp = bundle[src - F.BUNDLE_ADDR:src - F.BUNDLE_ADDR + count]
+        if got != exp:
+            data_ok = False
+            print(f"  DATA MISMATCH {name} dev={lun} sector={sector:#x}")
     ok &= data_ok
     print(f"virtual A35 session: stage={state['stage']} "
           f"smcs={[hex(s) for _, s in state['smcs']]} "

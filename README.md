@@ -146,9 +146,16 @@ python tools\sign_bl.py --keys keys-test work\BL_stock.tar.md5 firmware\csc\A35X
 Full virtual A35 session (real LK chain + mocked EL3/UFS + BL0 HMAC check):
 
 ```powershell
-python tools\emu_a35_session.py
-python tools\emu_a35_session.py --fault bad_crc     # rejected before any flash
-python tools\emu_a35_session.py --fault write_err   # fail-closed S2ABORT!
+python tools\emu_a35_fuse_matrix.py                 # all 9 cases below in one command
+python tools\emu_a35_session.py                     # positive full chain
+python tools\emu_a35_session.py --fault bad_crc     # otp_data CRC rejected, 0 writes
+python tools\emu_a35_session.py --fault smc1_reject # EL3 rejects 0x1, 0 writes
+python tools\emu_a35_session.py --fault smc2_reject # EL3 rejects 0x2, 0 writes
+python tools\emu_a35_session.py --fault smc1_nonzero_fused  # error return but KEY2 burned
+python tools\emu_a35_session.py --fault write_err   # write #4 fails -> S2ABORT!
+python tools\emu_a35_session.py --fault write_err_last     # write #12 fails -> S2ABORT!
+python tools\emu_a35_session.py --fault readback_mismatch  # verify mismatch -> S2ABORT!
+python tools\emu_a35_session.py --fault bl0_hmac_fail      # BL0 HMAC check rejects
 python tools\emu_bl0_verify.py                      # BL0 acceptance dry run
 python tools\emu_a35_fused_flash.py                 # A35 0x1/0x2 fuse + 12-image flash
 python tools\emu_lk_otp_real.py                    # real A35 LK OTP machine code
@@ -275,6 +282,7 @@ succeeded and the flash aborted mid-way.
 Static / offline analysis:
 
 ```powershell
+python tools\emu_a35_fuse_matrix.py
 python tools\find_lk.py firmware\sboot.bin
 python tools\probe2.py firmware\sboot.bin
 python tools\input_diag.py firmware\sboot.bin

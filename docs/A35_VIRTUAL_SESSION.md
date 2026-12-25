@@ -21,8 +21,22 @@ deterministic, traceable Unicorn instance — no hardware, no OTP writes, no fus
 4. Real LK `ROM_SECURE_BOOT_KEY` / `USE_ROM_SEC_BOOT_KEY` functions (`0xf4819478`, `0xf481966c`, `0xf48198c8`) run in the same environment and their constructed 0xa0 structs are compared byte-for-byte with our `otp_data`.
 5. ARM64 `payloads.bl0_hmac_check()` verifies the KEY2 HMAC footer of the re-signed `fld.bin` at `0x36c8+1812`.
 
-`--trace` prints stage transitions, SMC arguments, and block activity; `--fault bad_crc`
-and `--fault write_err` inject negative cases to confirm fail-closed behaviour.
+`--trace` prints stage transitions, SMC arguments, and block activity. Nine cases
+are available and can all be run with `python tools\emu_a35_fuse_matrix.py`:
+
+| Case | Injected condition | Expected result |
+|---|---|---|
+| positive | none | `0x1`/`0x2` pass, 12 images written and verified, BL0 HMAC frame `1` |
+| `bad_crc` | corrupted `otp_data` CRC | `0x1` fails, no key written, 0 block writes |
+| `smc1_reject` | EL3 rejects valid `sel=0x1` | no key, 0 block writes |
+| `smc2_reject` | EL3 rejects `sel=0x2` | key written but use-key disabled, 0 block writes |
+| `smc1_nonzero_fused` | EL3 returns an error on `0x1` **but still burns KEY2** | payload halts on the error return, 0 block writes — documents the irreducible risk that a non-zero return is not proof of "nothing happened" |
+| `write_err` | `blk_bwrite` fails on image 4 | `S2ABORT!`, 3 images written |
+| `write_err_last` | `blk_bwrite` fails on image 12 (after fuse) | `S2ABORT!`, 11 images written, bricked device |
+| `readback_mismatch` | corrupted readback on image 6 | `S2ABORT!`, 6 images written |
+| `bl0_hmac_fail` | corrupted `fld.bin` footer HMAC | stage 1 passes, BL0 HMAC frame `0` |
+
+All nine confirm fail-closed behaviour on our side of the chain.
 
 ## Boundary
 Like every emulator here, EL3/BL1 ROM is not available to load, so mocked EL3 cannot
