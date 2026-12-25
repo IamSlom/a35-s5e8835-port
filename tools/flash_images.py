@@ -271,8 +271,8 @@ def selftest(session, bundle, op_blob, otp_data, entries):
     blobs = [(A.OUT_BASE, payload),
              (F.BUNDLE_ADDR, bundle),
              (payloads.FLASH_OP_TABLE, op_blob),
-             (0xE0002000, bytes(bad_otp)),
              (A.CTX_ADDR, ctx),
+             (0xE0002000, bytes(bad_otp)),
              (A.STACK_ADDR, stack),
              (A.REPLY_PTR, struct.pack("<Q", A.CTX_ADDR)[:6])]
     print(f"[selftest] exact fuse writer, SMCs disabled (movn x0,#0), "
