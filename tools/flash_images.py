@@ -252,14 +252,18 @@ def fuse_and_flash(session, bundle, op_blob, otp_data, entries,
     return ok
 
 
-def selftest(session, bundle, op_blob, otp_data, entries):
+def selftest(session, bundle, op_blob, otp_data, entries, observable=False):
     """Hardware self-test of the exact fuse payload with TWO independent gates.
 
     The staged payload is byte-for-byte a35_fuse_flash_writer(), except both
     `smc #0` instructions are replaced with `movn x0, #0` (error return) so NO
     SMC is ever issued on hardware. otp_data's CRC32 is also corrupted. The
-    payload must stream one 0xFFFFFFFF status frame and halt in `b halt` with
-    zero block writes. Safe on the working phone; reboot afterwards.
+    payload must stream one 0xFFFFFFFF status frame and halt with zero block
+    writes. Safe on the working phone; reboot afterwards.
+
+    With observable=True, the halt is replaced by a mailbox write (0xDEAD) and
+    INFORM3 + reboot_in_bl warm reset, validating the --observable diagnostic
+    path on real hardware without any SMC or flash.
     """
     stage2 = payloads.stage2_flash_engine()
     payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000)
@@ -268,6 +272,28 @@ def selftest(session, bundle, op_blob, otp_data, entries):
               flush=True)
         return False
     payload = payload.replace(SMC_ENC, MOVN_X0)
+    if observable:
+        tail = payloads.asm(f"""
+        {payloads._imm64('x9', payloads.STATUS_ADDR)}
+        movz w10, #0xdead
+        str w10, [x9]
+        dc civac, x9
+        dsb sy
+        {payloads.REBOOT_TO_DOWNLOAD}
+        """)
+        from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        halt_off = None
+        for insn in md.disasm(payload, 0):
+            if insn.mnemonic == "b" and insn.op_str == f"#0x{insn.address:x}":
+                halt_off = insn.address
+                break
+        if halt_off is None or len(tail) + halt_off > 0x400:
+            print("SELFTEST FAIL - no usable halt site for observable tail",
+                  flush=True)
+            return False
+        payload = (payload[:halt_off] + tail
+                   + bytes(0x400 - halt_off - len(tail)) + payload[0x400:])
     bad_otp = bytearray(otp_data)
     bad_otp[0x84] ^= 1
     ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
@@ -307,8 +333,13 @@ def selftest(session, bundle, op_blob, otp_data, entries):
     ok = len(values) == 1 and (values[0] & 0xFFFFFFFF) == 0xFFFFFFFF
     print(f"[selftest] smc_0x1_disabled={values[0]:#x} "
           if values else "[selftest] no frame ", end="", flush=True)
-    print("SELFTEST OK - no SMC issued, no flash, no fuse; "
-          "reboot into Download Mode" if ok else "SELFTEST FAIL", flush=True)
+    if ok and observable:
+        print("SELFTEST OK - no SMC issued, no flash, no fuse; "
+              "warm reset into Download Mode requested; next session run "
+              "a35_exec.py read 0xe0003000 0x20 (expect 0xdead)" , flush=True)
+    else:
+        print("SELFTEST OK - no SMC issued, no flash, no fuse; "
+              "reboot into Download Mode" if ok else "SELFTEST FAIL", flush=True)
     return ok
 
 
@@ -345,8 +376,8 @@ def main():
     if args.flash and args.selftest:
         print("FAIL: --flash and --selftest are mutually exclusive", flush=True)
         return 2
-    if args.observable and not args.flash:
-        print("FAIL: --observable requires --flash", flush=True)
+    if args.observable and not (args.flash or args.selftest):
+        print("FAIL: --observable requires --flash or --selftest", flush=True)
         return 2
     if args.flash:
         missing = [x for x, ok in (
@@ -410,7 +441,8 @@ def main():
                                    observable=args.observable) else 1
     if args.selftest:
         otp = F.otp_data(True, args.keys / "hmac.bin")
-        return 0 if selftest(session, bundle, op_blob, otp, entries) else 1
+        return 0 if selftest(session, bundle, op_blob, otp, entries,
+                             observable=args.observable) else 1
     return 0 if stage_verify(session, bundle, op_blob) else 1
 
 
