@@ -42,6 +42,8 @@ from layout import get  # noqa: E402
 
 MAX_BUNDLE = 0x4000000
 MAGIC = int.from_bytes(b"S2STGOK!", "little")
+SMC_ENC = bytes.fromhex("030000d4")     # smc #0
+MOVN_X0 = bytes.fromhex("00008092")     # movn x0, #0 -> x0 = -1 (error)
 
 
 def build_plan(bl, pit_path, keys_path, live_session=None):
@@ -244,6 +246,66 @@ def fuse_and_flash(session, bundle, op_blob, otp_data, entries):
     return ok
 
 
+def selftest(session, bundle, op_blob, otp_data, entries):
+    """Hardware self-test of the exact fuse payload with TWO independent gates.
+
+    The staged payload is byte-for-byte a35_fuse_flash_writer(), except both
+    `smc #0` instructions are replaced with `movn x0, #0` (error return) so NO
+    SMC is ever issued on hardware. otp_data's CRC32 is also corrupted. The
+    payload must stream one 0xFFFFFFFF status frame and halt in `b halt` with
+    zero block writes. Safe on the working phone; reboot afterwards.
+    """
+    stage2 = payloads.stage2_flash_engine()
+    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000)
+    if payload.count(SMC_ENC) != 2:
+        print("SELFTEST FAIL - unexpected SMC pattern in fuse writer",
+              flush=True)
+        return False
+    payload = payload.replace(SMC_ENC, MOVN_X0)
+    bad_otp = bytearray(otp_data)
+    bad_otp[0x84] ^= 1
+    ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
+                                A.STACK_ADDR, A.CLEAN_DCACHE,
+                                A.SPSR_EL1H_MASKED)
+    stack = struct.pack("<QQ", 0, A.OUT_BASE) + bytes(0x10)
+    blobs = [(A.OUT_BASE, payload),
+             (F.BUNDLE_ADDR, bundle),
+             (payloads.FLASH_OP_TABLE, op_blob),
+             (0xE0002000, bytes(bad_otp)),
+             (A.CTX_ADDR, ctx),
+             (A.STACK_ADDR, stack),
+             (A.REPLY_PTR, struct.pack("<Q", A.CTX_ADDR)[:6])]
+    print(f"[selftest] exact fuse writer, SMCs disabled (movn x0,#0), "
+          f"otp_data CRC corrupted, {len(bundle):#x} B bundle, "
+          f"{len(entries)} ops, 1 frame", flush=True)
+    session.enter_compressed()
+    F.stage(session, blobs)
+    session.reset_cursor()
+    print(f"[selftest] arm {A.TX_TRAMPOLINE:#x} <- {A.CONTEXT_RESTORE:#x}",
+          flush=True)
+    frames = []
+    try:
+        reply = session.write_mem(
+            0, A.TX_TRAMPOLINE,
+            struct.pack("<Q", A.CONTEXT_RESTORE), raw=True)
+        print(f"[selftest] arm reply {reply.hex(' ')}", flush=True)
+        if reply[:4] != b"\x66\x00\x00\x00":
+            frames.append(reply)
+    except Exception as exc:
+        print(f"[selftest] arm transport ended: {type(exc).__name__}: {exc}",
+              flush=True)
+        return False
+    frames = A._poll_frames(session, 1, tag="[selftest]", frames=frames)
+    values = [f if isinstance(f, int) else int.from_bytes(f, "little")
+              for f in frames]
+    ok = len(values) == 1 and (values[0] & 0xFFFFFFFF) == 0xFFFFFFFF
+    print(f"[selftest] smc_0x1_disabled={values[0]:#x} "
+          if values else "[selftest] no frame ", end="", flush=True)
+    print("SELFTEST OK - no SMC issued, no flash, no fuse; "
+          "reboot into Download Mode" if ok else "SELFTEST FAIL", flush=True)
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bl", type=pathlib.Path,
@@ -256,6 +318,9 @@ def main():
                     help="live identity + PIT + offline BL checks (read-only)")
     ap.add_argument("--stage-verify", action="store_true",
                     help="stage full bundle + op table and verify FNV32 in RAM")
+    ap.add_argument("--selftest", action="store_true",
+                    help="stage the exact fuse payload with SMCs disabled and "
+                         "a bad otp_data CRC (no fuse, no flash); needs --port")
     ap.add_argument("--flash", action="store_true",
                     help="A35 KEY2 fuse (0x1/0x2) + MMU-on flash in one session; "
                          "requires --irreversible --confirm FUSE-A35")
@@ -267,6 +332,9 @@ def main():
                     help="attach to a live LOKE session without handshake")
     args = ap.parse_args()
 
+    if args.flash and args.selftest:
+        print("FAIL: --flash and --selftest are mutually exclusive", flush=True)
+        return 2
     if args.flash:
         missing = [x for x, ok in (
             ("--irreversible", args.irreversible),
@@ -277,7 +345,7 @@ def main():
             print("opt-in required for --flash: " + ", ".join(missing),
                   flush=True)
             return 2
-    elif not (args.preflight or args.stage_verify):
+    elif not (args.preflight or args.stage_verify or args.selftest):
         args.preflight = True
 
     session = None
@@ -317,11 +385,14 @@ def main():
           f"fnv={F.fnv32(bundle):#010x} ops={len(op_blob):#x} "
           f"fnv={F.fnv32(op_blob):#010x}", flush=True)
     if not session:
-        print("NOTE: --stage-verify needs --port", flush=True)
+        print("NOTE: --stage-verify / --selftest needs --port", flush=True)
         return 1
     if args.flash:
         otp = F.otp_data(True, args.keys / "hmac.bin")
         return 0 if fuse_and_flash(session, bundle, op_blob, otp, entries) else 1
+    if args.selftest:
+        otp = F.otp_data(True, args.keys / "hmac.bin")
+        return 0 if selftest(session, bundle, op_blob, otp, entries) else 1
     return 0 if stage_verify(session, bundle, op_blob) else 1
 
 

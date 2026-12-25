@@ -241,6 +241,20 @@ Stages the 38.7 MiB bundle + 416 B op table into RAM and verifies FNV32 in RAM
 with the MMU on: 5 frames, `S2STGOK!`. Add `--resume` if this boot already
 handshaked.
 
+Safe hardware self-test of the **exact fuse payload** (both `smc #0` instructions
+patched to `movn x0, #0` so no SMC is issued, plus a corrupted `otp_data` CRC —
+zero block writes, zero fuse risk):
+
+```powershell
+python tools\flash_images.py --selftest --port COMx `
+    --keys keys-local `
+    --bl work\BL_stock_RESIGNED.tar.md5 `
+    --pit firmware\csc\A35X_EUR_OPEN.pit
+```
+
+It streams one `0xffffffffffffffff` frame and halts, so power-cycle into
+Download Mode afterwards. `--selftest` and `--flash` are mutually exclusive.
+
 ## Step 8 — Armed fuse + flash (sacrificial device only)
 
 From a fresh Download Mode boot on the expendable phone:
@@ -316,6 +330,7 @@ python tools\a35_exec.py --port COMx dump-arm
 python tools\a35_exec.py --port COMx dump-trigger
 python tools\flash_images.py --preflight --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 python tools\flash_images.py --stage-verify --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit [--resume]
+python tools\flash_images.py --selftest --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 python tools\flash_images.py --flash --irreversible --confirm FUSE-A35 --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 ```
 
