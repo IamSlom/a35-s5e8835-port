@@ -1,0 +1,9 @@
+capstone
+keystone-engine
+cryptography
+lz4
+pyserial
+pyusb
+libusb-package
+unicorn
+pytest

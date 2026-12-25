@@ -21,9 +21,7 @@ import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
-SVE = ROOT.parent / "SVE-2026-3546-master"
-sys.path.insert(0, str(SVE / "signer"))
-sys.path.insert(0, str(SVE))
+sys.path.insert(0, str(ROOT / "signer"))
 sys.path.insert(0, str(HERE))
 
 import a35_exec as A  # noqa: E402

@@ -2,7 +2,7 @@
 """Locate the LK sub-image inside a raw sboot.bin, then probe resolve.py heuristics."""
 import hashlib, os, pathlib, struct, sys
 
-sys.path.insert(0, os.environ.get("SVE_REPO", os.getcwd()))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import resolve
 
 

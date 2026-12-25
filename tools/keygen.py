@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a fresh SVE key set for s5e8835 local testing.
+"""Generate a fresh A35 (s5e8835) key set for local testing and signing.
 
 Layout expected by signer/cs.py Keys.load:
   <dir>/hmac.bin       32-byte KEY2 HMAC secret

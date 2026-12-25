@@ -4,7 +4,7 @@ import os
 import pathlib
 import sys
 
-sys.path.insert(0, os.environ.get("SVE_REPO", os.getcwd()))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import resolve
 
 

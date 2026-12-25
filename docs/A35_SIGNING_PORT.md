@@ -1,4 +1,16 @@
-# A35 signing port - `s5e8835` support in SVE-2026-3546
+# A35 signing port - `s5e8835` support in this repo
+
+The standalone A35 signing tool is now `tools/sign_bl.py`, with the forked
+CodeSigner/AVB implementation and `s5e8835.json` profile in `signer/` — no
+separate SVE checkout is needed. Generate keys with `tools/keygen.py` and run:
+
+```powershell
+python tools\sign_bl.py --keys keys-local work\BL_stock.tar.md5 firmware\csc\A35X_EUR_OPEN.pit
+python tools\sign_bl.py --check work\BL_stock_RESIGNED.tar.md5 --keys keys-local
+```
+
+The notes below record how the `s5e8835` profile was originally derived and
+validated against stock firmware.
 
 Reference firmware: `A356EXXUBEZJ2` (SM-A356E, Exynos 1380)
 Validated result: `signer.py check` on the stock BL -> `"ok": true`

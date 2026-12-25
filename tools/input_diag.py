@@ -2,7 +2,7 @@
 """Self-contained input_map diagnostic for an s5e8835 sboot.bin."""
 import os, pathlib, struct, sys
 
-sys.path.insert(0, os.environ.get("SVE_REPO", os.getcwd()))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import resolve
 
 

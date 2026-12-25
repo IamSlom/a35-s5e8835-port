@@ -4,15 +4,14 @@ import pathlib
 import struct
 import sys
 
-ROOT = pathlib.Path(r"SVE-2026-3546-master").resolve()
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "signer"))
-sys.path.insert(0, str(ROOT))
 import avb  # noqa: E402
 import cs  # noqa: E402
 import signer  # noqa: E402
 from layout import get  # noqa: E402
 
-TAR = pathlib.Path(r"a35-port\firmware\BL_A356EXXUBEZJ2_A356EXXUBEZJ2_MQB115833660_REV00_user_low_ship_MULTI_CERT.tar.md5")
+TAR = ROOT / "firmware" / "BL_A356EXXUBEZJ2_A356EXXUBEZJ2_MQB115833660_REV00_user_low_ship_MULTI_CERT.tar.md5"
 
 
 def footer(buf):
