@@ -47,5 +47,31 @@ EUB is the Exynos BootROM USB loader. With EUB reachable in software, the
 - No public `s5e8835.bootrom.bin` exists yet (`Zenofex/SoC-BootROMs` tops out
   at Exynos 990); dumping it ourselves would be new research.
 
+## Free alternative: UH-to-BOOTLOADER EUB trigger (no paid tool)
+
+`Creeeeger/CVE-2024-56426` (`exynos990` branch) documents a **free, public**
+way to force EUB without Chimera or test points: replace the `sboot.bin`
+written to the **BOOTLOADER** slot with the decompressed **`uh.bin`** (H-Arx
+EL2 image). On next boot the boot chain fails and falls into EUB (`04e8:1234`).
+The same trick is reported on Exynos 9610 (A50) on XDA ("entered the exynos
+port through a bridge through the file uh.bin - sboot.bin").
+
+Evidence it may work on A35:
+- `firmware/sboot.bin` contains the string `[H-Arx] Do not load H-Arx for
+  USB_BOOT case` — A35 LK knows a `USB_BOOT` case tied to H-Arx/`uh.bin`.
+- Our `firmware/bl_zj2/uh.bin` (`0x47da8` bytes) verifies as a valid stock
+  ST2 REE image (`rb=11`, `key_index=e826f89e`), so it is Samsung-signed and
+  structurally consistent with the BL package.
+- Our MMU-on `blk_bwrite` (`a35_exec.py text-flash-test` / `flash_images.py`)
+  can write `uh.bin` to BOOTLOADER (lun 0, sector `0x14000`) directly,
+  bypassing LK's Odin `Check_signinfo()` filename check that blocks the Heimdall
+  method on some Exynos 990 models.
+
+**Sacrificial device only:** this overwrites the BOOTLOADER partition. If A35's
+BL0/BL1 does not treat `uh.bin` in that slot as `USB_BOOT`, the phone will not
+boot or enter Download Mode and there is no software recovery. Do **not** try
+this on the only working phone. Once in EUB, run `houston.py -e` / `exynos-usbdl`
+(CVE-2024-56426, free) with a BootROM dump payload.
+
 Related: `docs/A35_SECLOG_DIAGNOSTICS.md`, `docs/A35_VIRTUAL_SESSION.md`,
 `docs/A35_SECURE_IMAGES_RE.md`, `docs/A35_KEY2_ABI.md`.
