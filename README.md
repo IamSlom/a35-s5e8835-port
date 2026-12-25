@@ -82,8 +82,7 @@ is not for real signing.
 ## 3. Re-sign the bootloader with your keys
 
 ```powershell
-python ..\SVE-2026-3546-master\sign_bl.py --soc s5e8835 --keys keys-local `
-    work\BL_stock.tar.md5 firmware\csc\A35X_EUR_OPEN.pit
+python ..\SVE-2026-3546-master\sign_bl.py --soc s5e8835 --keys keys-local work\BL_stock.tar.md5 firmware\csc\A35X_EUR_OPEN.pit
 ```
 
 This reads all BL images from the stock tar.md5, signs them with the keys in
@@ -92,6 +91,8 @@ and writes next to the inputs:
 
 - `work\BL_stock_RESIGNED.tar.md5`
 - `firmware\csc\A35X_EUR_OPEN_RESIGNED.pit`
+
+If either `*_RESIGNED` file already exists, add `--force` to overwrite it.
 
 `sign_bl.py` also replaces the `Samsung Official` string in LK with
 ` Rakesh Official` (the Download Mode text patch); on A35 the D2 reboot-screen
