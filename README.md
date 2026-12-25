@@ -312,6 +312,28 @@ non-zero status or mismatch sends `S2ABORT!` + reason and spins. Reboot after a
 pass; if Download Mode is gone, the device is bricked — the same if the fuse
 succeeded and the flash aborted mid-way.
 
+### Observable post-fuse diagnostics (sacrificial device)
+
+By default the payload ends in `b spin`, so a failure after the fuse is
+unobservable. Adding `--observable` to the `--flash` command writes progress
+and status to the DRAM mailbox at `0xe0003000` and warm-resets back into
+Download Mode (`INFORM3 0x1186080c = 0x12345601` + `reboot_in_bl` bit 1)
+instead of spinning. In the next Download Mode session, read:
+
+```powershell
+python tools\a35_exec.py --port COMx read 0xe0003000 0x20
+python tools\a35_exec.py --port COMx otp-fingerprint
+python tools\a35_exec.py --port COMx text-dev-probe
+```
+
+Mailbox codes: `0x1` = `0x1` SMC attempted, `0x2` = `0x2` attempted,
+`0x600d` = all 12 images flashed and verified, `0xdead` = aborted (`+0x8` =
+`0x1` SMC error, `+0x10` = `0x2` SMC error or flash `(op<<32)|reason`). This
+lets you tell whether EL3 rejected the fuse or BL0 rejected the chain instead
+of guessing from a dead USB port. Verified in Unicorn by
+`python tools\emu_observable_reset.py`. `--observable` requires `--flash` and
+is never used on the working phone.
+
 ---
 
 ## Every tool, one line each
@@ -320,6 +342,7 @@ Static / offline analysis:
 
 ```powershell
 python tools\emu_a35_fuse_matrix.py
+python tools\emu_observable_reset.py
 python tools\emu_bl0_chain_audit.py
 python tools\find_lk.py firmware\sboot.bin
 python tools\probe2.py firmware\sboot.bin
@@ -355,7 +378,8 @@ python tools\a35_exec.py --port COMx dump-trigger
 python tools\flash_images.py --preflight --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 python tools\flash_images.py --stage-verify --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit [--resume]
 python tools\flash_images.py --selftest --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
-python tools\flash_images.py --flash --irreversible --confirm FUSE-A35 --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
+python tools\flash_images.py --flash --irreversible --confirm FUSE-A35 --port COMx --keys keys-local --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit [--observable]
+python tools\a35_exec.py --port COMx read 0xe0003000 0x20
 ```
 
 Legacy tools (not for A35 flashing): `tools/fuse_payload.py` (self-test) and

@@ -9,6 +9,27 @@ def asm(source, address=0):
     return bytes(encoding)
 
 
+# Explicit warm reset back into Download Mode: INFORM3 = 0x12345601 at
+# 0x1186080c, then reboot_in_bl (0x11863c00, bit 1). Used only by the
+# --observable sacrificial-run variant so the host can read the status
+# mailbox, OTP selectors and partition hashes in the next LOKE session.
+REBOOT_TO_DOWNLOAD = """
+    movz w10, #0x5601
+    movk w10, #0x1234, lsl #16
+    movz x11, #0x080c
+    movk x11, #0x1186, lsl #16
+    str w10, [x11]
+    movz w10, #0x3c00
+    movk w10, #0x1186, lsl #16
+    ldr w11, [x10]
+    orr w11, w11, #2
+    str w11, [x10]
+    b .
+"""
+
+STATUS_ADDR = 0xE0003000
+
+
 # Writes 0x1337c0de5a5a5a5a to 0xe1000000, requests a reboot through
 # reboot_in_bl (0x11863c00, bit 1), then spins.  Same shape as the M35
 # payload_magic_reset_m35.S that proved EL1 execution on s5e8835.
@@ -928,7 +949,7 @@ FLASH_OP_SIZE = 0x20
 
 def stage2_flash_engine(op_table=FLASH_OP_TABLE, verify_buf=FLASH_VERIFY_BUF,
                         dev=0, tx_fn=0xF480FE9C, blk_bread=0xF4847BA0,
-                        blk_bwrite=0xF4847D9C):
+                        blk_bwrite=0xF4847D9C, observable=False):
     """MMU-on stage-2 flash engine driven by a RAM op table.
 
     Op table entries (0x20 bytes each, terminated by count==0):
@@ -957,6 +978,25 @@ def stage2_flash_engine(op_table=FLASH_OP_TABLE, verify_buf=FLASH_VERIFY_BUF,
       immediately - no further blk_bwrite calls.  Otherwise spins at end.
     All callee-saved x19..x28 preserved by subroutines.
     """
+    tail = (f"""
+    {_imm64('x9', STATUS_ADDR)}
+    movz w10, #0x600d
+    str w10, [x9]
+    dc civac, x9
+    dsb sy
+    {REBOOT_TO_DOWNLOAD}
+""" if observable else "    b .\n")
+    abort_tail = (f"""
+    {_imm64('x9', STATUS_ADDR)}
+    movz w10, #0xdead
+    str w10, [x9]
+    lsl x10, x26, #32
+    orr x10, x10, x28
+    str x10, [x9, #8]
+    dc civac, x9
+    dsb sy
+    {REBOOT_TO_DOWNLOAD}
+""" if observable else "    b .\n")
     return BTI_JC + asm(f"""
     movz x9, #0xfe00
     movk x9, #0xe00f, lsl #16
@@ -1070,7 +1110,7 @@ op_done:
     lsl x9, x27, #32
     orr x9, x9, x26
     bl send_frame
-    b spin
+{tail}
 abort_write_status:
     mov x28, #4
     b op_abort
@@ -1085,8 +1125,7 @@ op_abort:
     lsl x9, x26, #32
     orr x9, x9, x28
     bl send_frame
-spin:
-    b spin
+{abort_tail}
 
 send_frame:
     stp x29, x30, [sp, #-0x10]!
@@ -1642,8 +1681,8 @@ sf_loop:
 
 
 def a35_fuse_flash_writer(stage2, otp=0xE0002000, dest=TEXT_STAGE2_ADDR,
-                          payload_base=0xC5000000, blob_off=0x400,
-                          tx_fn=0xF480FE9C, smc=LIVE_ID_SMC):
+                          payload_base=0xC5000000, blob_off=None,
+                          tx_fn=0xF480FE9C, smc=LIVE_ID_SMC, observable=False):
     """MMU-off A35 fuse + MMU-on flash engine launcher (opt-in armed path).
 
     Copies `stage2` (the MMU-on flash engine) into LK text padding, runs the
@@ -1653,9 +1692,24 @@ def a35_fuse_flash_writer(stage2, otp=0xE0002000, dest=TEXT_STAGE2_ADDR,
 
     A35 OTP ABI: docs/A35_KEY2_ABI.md.  Only for an explicitly opted-in run.
     """
+    if blob_off is None:
+        blob_off = 0x800 if observable else 0x400
     src = payload_base + blob_off
     n = len(stage2)
     align = (n + 0x3F) & ~0x3F
+    # Observable (sacrificial-device) variant writes progress/SMC status to
+    # 0xE0003000 and warm-resets into Download Mode instead of silently halting,
+    # so the host can read the mailbox, OTP selectors and partition hashes.
+    prog1 = (f"{_imm64('x9', STATUS_ADDR)}\n    movz w10, #0x1\n"
+             "    str w10, [x9]\n    dc civac, x9\n    dsb sy\n") if observable else ""
+    prog2 = (f"{_imm64('x9', STATUS_ADDR)}\n    movz w10, #0x2\n"
+             "    str w10, [x9]\n    dc civac, x9\n    dsb sy\n") if observable else ""
+    err1 = (f"{_imm64('x9', STATUS_ADDR)}\n    movz w10, #0xdead\n"
+            "    str w10, [x9]\n    str x19, [x9, #8]\n"
+            f"    dc civac, x9\n    dsb sy\n{REBOOT_TO_DOWNLOAD}") if observable else "    b ."
+    err2 = (f"{_imm64('x9', STATUS_ADDR)}\n    movz w10, #0xdead\n"
+            "    str w10, [x9]\n    str x19, [x9, #0x10]\n"
+            f"    dc civac, x9\n    dsb sy\n{REBOOT_TO_DOWNLOAD}") if observable else "    b ."
     code = asm(f"""
     movz x9, #0xfe00
     movk x9, #0xe00f, lsl #16
@@ -1668,7 +1722,7 @@ copy_loop:
     strb w22, [x20], #1
     subs w21, w21, #1
     b.ne copy_loop
-    // SMC 0x1: ROM_SECURE_BOOT_KEY program (x2 = &otp_data, 0xa0 bytes)
+{prog1}    // SMC 0x1: ROM_SECURE_BOOT_KEY program (x2 = &otp_data, 0xa0 bytes)
     {_imm64('x0', smc)}
     mov w1, #0x1
     {_imm64('x2', otp)}
@@ -1685,8 +1739,8 @@ copy_loop:
     mov w1, #8
     {_imm64('x9', tx_fn)}
     blr x9
-    cbnz w19, halt
-    // SMC 0x2: USE_ROM_SEC_BOOT_KEY program (enable)
+    cbnz w19, fuse_err1
+{prog2}    // SMC 0x2: USE_ROM_SEC_BOOT_KEY program (enable)
     {_imm64('x0', smc)}
     mov w1, #0x2
     mov x2, xzr
@@ -1702,7 +1756,7 @@ copy_loop:
     mov w1, #8
     {_imm64('x9', tx_fn)}
     blr x9
-    cbnz w19, halt
+    cbnz w19, fuse_err2
     // clean stage-2 text, flush I-cache/TLB, re-enable MMU into dest
     {_imm64('x20', dest)}
     add x23, x20, #{align:#x}
@@ -1722,8 +1776,10 @@ clean:
     movz x9, #0xdb4c
     movk x9, #0xf481, lsl #16
     br x9
-halt:
-    b halt
+fuse_err1:
+{err1}
+fuse_err2:
+{err2}
     """)
     if len(code) > blob_off:
         raise ValueError("writer code overlaps the embedded stage-2 blob")

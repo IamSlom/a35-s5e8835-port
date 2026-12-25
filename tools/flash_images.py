@@ -193,15 +193,20 @@ def stage_verify(session, bundle, op_blob):
     return ok
 
 
-def fuse_and_flash(session, bundle, op_blob, otp_data, entries):
+def fuse_and_flash(session, bundle, op_blob, otp_data, entries,
+                   observable=False):
     """Single-session A35 KEY2 fuse (0x1/0x2) + MMU-on flash engine.
 
     opt-in path: requires --irreversible --confirm FUSE-A35.
     Runs the A35-correct fuse SMCs, then the hardware-verified MMU-on flash
     engine over the staged 12-image op table, in one session with no reboot.
+    With observable=True (sacrificial-device diagnostics), the payload writes
+    progress/status to 0xE0003000 and warm-resets into Download Mode instead
+    of spinning, so the host can read the mailbox, OTP state and partitions.
     """
-    stage2 = payloads.stage2_flash_engine()
-    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000)
+    stage2 = payloads.stage2_flash_engine(observable=observable)
+    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000,
+                                             observable=observable)
     ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
                                 A.STACK_ADDR, A.CLEAN_DCACHE,
                                 A.SPSR_EL1H_MASKED)
@@ -330,10 +335,17 @@ def main():
                     help="explicit confirmation token FUSE-A35 for --flash")
     ap.add_argument("--resume", action="store_true",
                     help="attach to a live LOKE session without handshake")
+    ap.add_argument("--observable", action="store_true",
+                    help="with --flash: write status to 0xe0003000 and "
+                         "re-enter Download Mode instead of spinning; "
+                         "sacrificial-device diagnostics")
     args = ap.parse_args()
 
     if args.flash and args.selftest:
         print("FAIL: --flash and --selftest are mutually exclusive", flush=True)
+        return 2
+    if args.observable and not args.flash:
+        print("FAIL: --observable requires --flash", flush=True)
         return 2
     if args.flash:
         missing = [x for x, ok in (
@@ -389,7 +401,12 @@ def main():
         return 1
     if args.flash:
         otp = F.otp_data(True, args.keys / "hmac.bin")
-        return 0 if fuse_and_flash(session, bundle, op_blob, otp, entries) else 1
+        if args.observable:
+            print("[fuse] observable mode: status mailbox 0xe0003000, "
+                  "warm reset into Download Mode after completion/abort",
+                  flush=True)
+        return 0 if fuse_and_flash(session, bundle, op_blob, otp, entries,
+                                   observable=args.observable) else 1
     if args.selftest:
         otp = F.otp_data(True, args.keys / "hmac.bin")
         return 0 if selftest(session, bundle, op_blob, otp, entries) else 1
