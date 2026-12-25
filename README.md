@@ -27,6 +27,10 @@ python -m pip install -r requirements.txt
 `requirements.txt`: capstone, keystone-engine, cryptography, lz4, pyserial,
 pyusb, libusb-package, unicorn, pytest. Python 3.12 on Windows.
 
+Optional (only to re-sign AP/CP/CSC, not needed for the BL fuse path): Rust
+GNU toolchain + MinGW-w64 to build our `android-resigner/` (see
+`android-resigner/README.md`).
+
 **All commands below are run from the `a35-port` directory.**
 
 ## Step 1 — Put your stock BL package and PIT in the local folders
@@ -101,6 +105,24 @@ bundled keys.
 
 **Do not flash a re-signed BL on an unfused phone.** It only boots after the
 matching KEY2 fuse is written.
+
+### Optional: re-sign AP / CP / CSC with the same keys
+
+Our Rust `android-resigner/` lives in this repo. Build it and sign the big
+Android packages with the **same** `keys-local` set:
+
+```powershell
+cargo +stable-x86_64-pc-windows-gnu build --release --manifest-path android-resigner\Cargo.toml
+android-resigner\target\release\android-resigner.exe --soc s5e8835 `
+    odin\AP_A356EXXUBEZJ2_*.tar.md5 `
+    odin\CP_A356EXXUBEZJ2_*.tar.md5 `
+    odin\CSC_OJM_A356EOJMBEZJ2_*.tar.md5 `
+    --bl work\BL_stock_RESIGNED.tar.md5 --keys keys-local `
+    -o work\AP_RESIGNED.tar.md5 --force
+```
+
+It writes `work\AP_RESIGNED.tar.md5` and updates `vbmeta.img` inside
+`work\BL_stock_RESIGNED.tar.md5`. Full details: `android-resigner/README.md`.
 
 ## Step 4 — Offline plan and preflight checks
 
@@ -348,7 +370,9 @@ from LK RO+X text padding (`0xf493c980`), MMU-on `blk_bread`/`blk_bwrite` with
 `dev == PIT lun`, 20/20-frame scratch flash engine, text-resident SMP wrapper,
 live fail-closed preflight, 18-selector read-only OTP fingerprint (73/73
 frames), and staging + in-RAM FNV32 verification of the full bundle and op
-table (5/5 frames).
+table (5/5 frames), and the exact fuse payload's fail-closed hardware selftest
+(`--selftest`, SMCs patched to `movn x0,#0`, corrupted `otp_data` CRC: one
+`0xffffffffffffffff` frame, zero writes, no fuse).
 
 A35 KEY2 ABI (from real LK OTP code, verified in Unicorn): `SMC 0xc2001014`,
 `w1=0x1` program KEY2 with the `0xa0`-byte struct, `w1=0x2` enable use-key,
@@ -362,7 +386,8 @@ the armed hardware test has never been run.
 ## Layout and docs
 
 - `signer/` — our forked A35 CodeSigner/AVB implementation + `s5e8835.json` profile
-- `tools/keygen.py`, `tools/sign_bl.py` — our key generator and signing tool
+- `android-resigner/` — our Rust AP/CP/CSC re-signer (`s5e8835` config)
+- `tools/keygen.py`, `tools/sign_bl.py` — our key generator and BL signing tool
 - `tools/payloads.py`, `tools/a35_exec.py` — payloads and download-mode client
 - `tools/flash_image_plan.py`, `tools/flash_images.py`, `tools/preflight.py` —
   offline planner, preflight/staging/armed runner
