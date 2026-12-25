@@ -72,7 +72,8 @@ def main():
                     hashlib.sha512).digest()[:32]
     record("HMAC triangle", bytes(fld[foot + 1812:foot + 1844]) == want)
 
-    key = (args.keys / "hmac.bin").read_bytes()
+    import key2
+    key = key2.fuse_key(args.keys)
     otp = F.otp_data(True, args.keys / "hmac.bin")
     stored = struct.unpack_from("<I", otp, 0x84)[0]
     record("otp_data", len(key) == 32

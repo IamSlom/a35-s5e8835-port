@@ -58,18 +58,28 @@ Add `--force` to replace an existing set. No key bytes are printed. It writes:
 
 | File | Role |
 |---|---|
-| `hmac.bin` (32 B raw) | **KEY2** HMAC secret — fused into OTP and used in `fld.bin`'s footer |
+| `hmac.bin` (32 B raw) | HMAC secret used in `fld.bin`'s ST1 footer; the 32-byte KEY2 **fuse value** is derived from it (below) |
 | `4/st1.pem` (P-384) | ST1 signer; first 136 bytes of its public blob are HMAC'd with KEY2 |
 | `4/st2r.pem` (P-384) | REE ST2 signer for BL images and PIT |
 | `4/st2t.pem` (P-384) | TEE ST2 signer |
 | `avb.pem` (RSA-4096) | AVB private key |
 | `avb.pubkey` | AVB public key blob embedded in the images |
 
-The 160-byte (`0xa0`) `otp_data` built from `hmac.bin` is what gets fused:
+The 160-byte (`0xa0`) `otp_data` is what gets fused:
 `key[32]` at `+0x00`, 96 zero bytes, `u32 key_len=0x20` at `+0x80`,
-`u32 crc32(key)` at `+0x84`, 24 zero bytes. The HMAC triangle checked against
-`fld.bin` is
-`HMAC-SHA512(KEY2, st1_pub_blob[:136])[:32] == fld.bin[footer + 1812 : footer + 1844]`.
+`u32 crc32(key)` at `+0x84`, 24 zero bytes. **Do not put raw `hmac.bin` in
+`key[32]`.** The actual KEY2 fuse value is derived from the key set
+(`tools/key2.py`):
+
+```
+st1_hmac = HMAC-SHA512(hmac.bin, st1_pub_blob[:136])[:32]   # fld.bin footer HMAC
+fuse_key = st1_hmac XOR hmac.bin                             # otp_data.key[32]
+```
+
+This derivation matches both `henr1kas/Exynos:get_efuse_data(4, keys_dir)` and
+the hardcoded demo key array in the upstream PoC's `loader/payload.c`
+byte-for-byte. All our tools (`sign_bl.py`, `flash_images.py`, `fuse_client.py`,
+`preflight.py`) derive it automatically from `--keys`.
 
 Keep `keys-local` private and offline; the PEM files are unencrypted.
 `keys-test/` is the ignored local test key set used by the emulators.
@@ -351,6 +361,7 @@ python tools\inspect_bl.py
 python tools\debug_layout.py
 python tools\pit_info.py firmware\csc\A35X_EUR_OPEN.pit --profile signer\s5e8835.json
 python tools\keygen.py keys-local [--force]
+python tools\key2.py keys-local
 python tools\sign_bl.py --keys keys-local work\BL_stock.tar.md5 firmware\csc\A35X_EUR_OPEN.pit [--force]
 python tools\sign_bl.py --check work\BL_stock_RESIGNED.tar.md5 --keys keys-local
 python signer\signer.py check work\BL_stock_RESIGNED.tar.md5 --soc s5e8835 --keys keys-local

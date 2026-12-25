@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE))
 import emu_a35_key2_abi as ABI  # noqa: E402
 import flash_images as FI  # noqa: E402
 import fuse_client as F  # noqa: E402
+import key2  # noqa: E402
 import payloads  # noqa: E402
 
 OTP = 0xE0002000
@@ -159,7 +160,7 @@ def main():
         ROOT / "firmware" / "csc" / "A35X_EUR_OPEN.pit",
         ROOT / "keys-test")
     assert all(ok for _n, ok in checks)
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    key = key2.fuse_key(ROOT / "keys-test")
     otp = ABI.a35_otp_data(key)
     frames, want, fused, storage = run(bundle, op_blob, entries, otp, key)
     ok = (frames == want and fused["smc_sel"] == [0x1, 0x2]

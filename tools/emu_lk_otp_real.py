@@ -27,6 +27,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import emu_a35_key2_abi as ABI  # noqa: E402
+import key2  # noqa: E402
 import payloads  # noqa: E402
 
 LK_BASE = 0xF4800000
@@ -44,7 +45,7 @@ NOP = bytes.fromhex("000080d2")
 
 def main():
     lk = (ROOT / "firmware" / "sboot.bin").read_bytes()[0xF1000:]  # LK slice at 0xf4800000
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    key = key2.fuse_key(ROOT / "keys-test")
     want = ABI.a35_otp_data(key)
     mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
     mu.mem_map(LK_BASE, 0x800000)

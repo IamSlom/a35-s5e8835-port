@@ -25,7 +25,9 @@ Built by `0xf481966c` (`ROM_SECURE_BOOT_KEY` check/program helper) and
 `0xf4819460` (program):
 
 ```
-+0x00  u8  key[32]       KEY2 (32 bytes; copied from x0 via memcpy)
++0x00  u8  key[32]       KEY2 fuse value = HMAC-SHA512(hmac.bin, st1_pub[:136])[:32] XOR hmac.bin
+                         (NOT raw hmac.bin; matches henr1kas/Exynos get_efuse_data(4)
+                          and SVE-2026-3546 loader/payload.c demo key array)
 +0x20  u8  zero[96]      zeroed by memset(sp, 0, 0xa0)
 +0x80  u32 key_len       0x20
 +0x84  u32 crc32         IEEE CRC32 of key[0:32] (poly 0xedb88320, init ~0)

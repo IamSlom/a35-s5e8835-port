@@ -45,6 +45,7 @@ sys.path.insert(0, str(HERE))
 
 import cs  # noqa: E402
 import emu_a35_key2_abi as ABI  # noqa: E402
+import key2  # noqa: E402
 import flash_images as FI  # noqa: E402
 import fuse_client as F  # noqa: E402
 import payloads  # noqa: E402
@@ -131,7 +132,8 @@ def main():
         ROOT / "firmware" / "csc" / "A35X_EUR_OPEN.pit",
         ROOT / "keys-test")
     assert all(ok for _n, ok in checks), "offline plan failed"
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    hmac_key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    key = key2.fuse_key(ROOT / "keys-test")  # derived KEY2 eFuse value
     keys = cs.Keys.load(ROOT / "keys-test")
     pub = cs.pub_blob(keys.st1)[:136]
     stock_bl = F.load_bl(
@@ -144,7 +146,8 @@ def main():
     stage2 = payloads.stage2_flash_engine()
     writer = payloads.a35_fuse_flash_writer(stage2, otp=OTP_ADDR)
     writer_patched, writer_smcs = patch_smcs(writer, PAYLOAD_ADDR)
-    bl0_code = payloads.bl0_hmac_check(FLD_BUF, OTP_ADDR, 0xE0002100,
+    bl0_key_addr = 0xE0002200
+    bl0_code = payloads.bl0_hmac_check(FLD_BUF, bl0_key_addr, 0xE0002100,
                                        STATUS_ADDR, HMAC_HOOK, TX_FN)
 
     mu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
@@ -166,6 +169,7 @@ def main():
     mu.mem_write(STACK_ADDR, struct.pack("<QQ", 0, PAYLOAD_ADDR) + bytes(0x10))
     mu.mem_write(OTP_ADDR, otp)
     mu.mem_write(0xE0002100, pub)
+    mu.mem_write(bl0_key_addr, hmac_key)
 
     # Stub pure helpers plus MMU_ENABLE (SCTLR.M|C has no effect in Unicorn's
     # flat memory; enabling real translation there would fault on unset TTBR).
@@ -363,7 +367,7 @@ def main():
         got_hmac = bytes(mu.mem_read(STATUS_ADDR, 32))
         want_hmac = signed_fld[0x36C8 + 1812:0x36C8 + 1844]
         trace(f"BL0 computed={got_hmac.hex()[:16]} want={want_hmac.hex()[:16]} "
-              f"key={key.hex()[:16]} pub={pub.hex()[:16]}")
+              f"hmac={hmac_key.hex()[:16]} pub={pub.hex()[:16]}")
 
     want = ([0, 0, MAGIC] + [0] * (3 * len(entries)) + [len(entries)])
     # Stage 3 appends one BL0 HMAC frame at the end; split it off.

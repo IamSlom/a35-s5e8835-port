@@ -101,9 +101,11 @@ def build_table(bundle, entries, arm):
 
 def otp_data(armed, key_path):
     if armed:
-        key = Path(key_path).read_bytes()
-        if len(key) != 32:
-            raise SystemExit("KEY2 must be 32 bytes")
+        # key_path is <keys_dir>/hmac.bin; derive the actual KEY2 fuse value
+        # = HMAC-SHA512(hmac.bin, st1_pub[:136])[:32] XOR hmac.bin.
+        import key2
+        keys_dir = key_path.parent if Path(key_path).is_file() else Path(key_path)
+        key = key2.fuse_key(keys_dir)
     else:
         key = bytes(range(32))  # dummy, never leaves DRAM
     data = bytearray(0xA0)  # A35 LK 0xf481966c layout (160 bytes)

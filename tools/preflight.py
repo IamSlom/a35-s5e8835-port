@@ -88,7 +88,8 @@ def main():
         record("HMAC triangle", False, str(exc))
 
     try:
-        key = (args.keys / "hmac.bin").read_bytes()
+        import key2
+        key = key2.fuse_key(args.keys)
         otp = F.otp_data(True, args.keys / "hmac.bin")
         stored = struct.unpack_from("<I", otp, 0x84)[0]
         ok = (len(key) == 32

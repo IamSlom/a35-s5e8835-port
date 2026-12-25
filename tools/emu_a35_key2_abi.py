@@ -24,6 +24,7 @@ from unicorn.arm64_const import (
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+import key2  # noqa: E402
 import payloads  # noqa: E402
 
 OTP = 0xE0002000
@@ -101,7 +102,7 @@ def run(code, otp_data, key):
 
 
 def main():
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    key = key2.fuse_key(ROOT / "keys-test")
     otp = a35_otp_data(key)
     assert len(otp) == 0xA0
     assert otp[0:32] == key and struct.unpack_from("<I", otp, 0x80)[0] == 0x20

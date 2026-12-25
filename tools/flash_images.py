@@ -68,7 +68,8 @@ def build_plan(bl, pit_path, keys_path, live_session=None):
                     hashlib.sha512).digest()[:32]
     record("HMAC triangle", bytes(fld[foot + 1812:foot + 1844]) == want)
 
-    key = (keys_path / "hmac.bin").read_bytes()
+    import key2
+    key = key2.fuse_key(keys_path)
     otp = F.otp_data(True, keys_path / "hmac.bin")
     record("otp_data", len(key) == 32
            and struct.unpack_from("<I", otp, 0x80)[0] == 32

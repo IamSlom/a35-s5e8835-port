@@ -85,7 +85,8 @@ def run_hypothesis(otp_data, model):
 
 
 def main():
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    import key2
+    key = key2.fuse_key(ROOT / "keys-test")
     otp = F.otp_data(True, ROOT / "keys-test" / "hmac.bin")
 
     # --- Part A: our side of the ABI ---

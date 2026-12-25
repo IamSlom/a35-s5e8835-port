@@ -9,6 +9,9 @@ Layout expected by signer/cs.py Keys.load:
   <dir>/avb.pem        RSA-4096
   <dir>/avb.pubkey     AVB RSA public key blob
 
+hmac.bin is the ST1 HMAC secret; the 32-byte KEY2 fuse value is derived from
+it via tools/key2.py (HMAC-SHA512(hmac.bin, st1_pub[:136])[:32] XOR hmac.bin).
+
 The output directory contains secret material. Keep it local, never commit it.
 """
 import argparse

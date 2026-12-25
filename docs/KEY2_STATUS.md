@@ -52,9 +52,11 @@
 
 ## What the fuse requires
 
-1. A fresh key set: 32-byte KEY2 HMAC, `st1`/`st2r`/`st2t` EC keys, AVB RSA key
+1. A fresh key set: 32-byte HMAC secret, `st1`/`st2r`/`st2t` EC keys, AVB RSA key
    (`signer` key layout: `hmac.bin`, `4/st1.pem`, `4/st2r.pem`, `4/st2t.pem`,
-   `avb.pem`, `avb.pubkey`).
+   `avb.pem`, `avb.pubkey`). The 32-byte KEY2 fuse value is derived as
+   `HMAC-SHA512(hmac.bin, st1_pub[:136])[:32] XOR hmac.bin` (see `tools/key2.py`),
+   not raw `hmac.bin`.
 2. The full BL image set re-signed, with `fld.bin`'s ST1 footer carrying
    `HMAC-SHA512(KEY2, st1_pub[:136])[:32]`.
 3. `otp_data` (192 bytes): `key[128]`, `key_len`, `crc32(key)`, `reserved[3]`.

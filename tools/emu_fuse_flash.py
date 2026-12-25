@@ -212,7 +212,8 @@ def main():
         ROOT / "firmware" / "csc" / "A35X_EUR_OPEN.pit",
         ROOT / "keys-test")
     assert all(ok for _n, ok in checks), "offline plan failed"
-    key = (ROOT / "keys-test" / "hmac.bin").read_bytes()
+    import key2
+    key = key2.fuse_key(ROOT / "keys-test")
     otp = F.otp_data(True, ROOT / "keys-test" / "hmac.bin")
 
     print("\n=== positive: fuse 0x16 -> 0x17 -> 0x101 -> flash (no reboot) ===")
