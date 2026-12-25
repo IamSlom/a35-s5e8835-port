@@ -179,6 +179,7 @@ python tools\emu_a35_session.py --fault write_err_last     # write #12 fails -> 
 python tools\emu_a35_session.py --fault readback_mismatch  # verify mismatch -> S2ABORT!
 python tools\emu_a35_session.py --fault bl0_hmac_fail      # BL0 HMAC check rejects
 python tools\emu_bl0_verify.py                      # BL0 acceptance dry run
+python tools\emu_bl0_chain_audit.py                 # full 12-image BL0 chain audit (7/7)
 python tools\emu_a35_fused_flash.py                 # A35 0x1/0x2 fuse + 12-image flash
 python tools\emu_lk_otp_real.py                    # real A35 LK OTP machine code
 ```
@@ -319,6 +320,7 @@ Static / offline analysis:
 
 ```powershell
 python tools\emu_a35_fuse_matrix.py
+python tools\emu_bl0_chain_audit.py
 python tools\find_lk.py firmware\sboot.bin
 python tools\probe2.py firmware\sboot.bin
 python tools\input_diag.py firmware\sboot.bin
