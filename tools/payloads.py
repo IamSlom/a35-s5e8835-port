@@ -796,6 +796,72 @@ sf_loop:
     """)
 
 
+def stage2_mem_probe(addresses, tx_fn=0xF480FE9C):
+    """MMU-on read-only scan of arbitrary addresses; streams one 8-byte frame each.
+
+    Sends "S2MPROBE" magic first, then one 8-byte little-endian word per
+    address in `addresses` (d-cache invalidated before each read).  Ends in
+    `b spin`.  No writes to target addresses, no OTP, no fuse.
+    """
+    lines = ["""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    """ + _imm64("x19", int.from_bytes(b"S2MPROBE", "little")) + """
+    str x19, [sp, #0]
+    add x20, sp, #0
+    add x21, sp, #0x40
+clean0:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean0
+    dsb sy
+    mov x22, sp
+    mov w23, #1
+    bl send_frames
+    """]
+    for i, addr in enumerate(addresses):
+        off = 8 + 8 * i
+        lines.append(f"""
+    {_imm64('x20', addr)}
+    dc ivac, x20
+    dsb sy
+    ldr x19, [x20]
+    str x19, [sp, #{off:#x}]
+        """)
+    lines.append(f"""
+    add x20, sp, #8
+    add x21, sp, #{(8 + 8 * len(addresses) + 0x3F) & ~0x3F:#x}
+clean1:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean1
+    dsb sy
+    mov x22, sp
+    add x22, x22, #8
+    mov w23, #{len(addresses)}
+    bl send_frames
+spin:
+    b spin
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    """ + _imm64("x9", tx_fn) + """
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """)
+    return BTI_JC + asm("\n".join(lines))
+
+
 WRITE_PATTERN = bytes.fromhex(
     "5332572d5041545445524e2d30303031"  # "S2W-PATTERN-0001"
     "21436587a9cbed0f1032547698badcfe")

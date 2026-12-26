@@ -1180,6 +1180,36 @@ def action_text_blk_probe(port, trace=False):
     return 0
 
 
+BOOTROM_CANDIDATES = (
+    0x00000000, 0x00000100, 0x00001000, 0x00002000,
+    0x02000000, 0x02010000, 0x02020000, 0x020200A4,
+    0x02020128, 0x02021000, 0x02022000, 0x02024000,
+    0x0E000000, 0x10000000, 0x1000B000, 0x10008000,
+    0xF4800000, 0xF4CA889C,
+)
+
+
+def action_mem_probe(port, trace=False, addrs=BOOTROM_CANDIDATES):
+    """Single MMU-on stage-2 read-only probe of candidate BootROM/BL1 addresses."""
+    session = Session(port, trace)
+    session.handshake()
+    stage2 = payloads.stage2_mem_probe(addrs)
+    payload = payloads.text_stage_payload(stage2)
+    print(f"[mprobe] {len(addrs)} addresses, stage2 {len(stage2)}B", flush=True)
+    frames = _stage_and_stream(session, payload, 1 + len(addrs), tag="[mprobe]")
+    if not frames or frames[0] != b"S2MPROBE":
+        print("[mprobe] FAIL - no magic", flush=True)
+        return 1
+    for addr, frame in zip(addrs, frames[1:]):
+        val = int.from_bytes(frame, "little") if frame else None
+        txt = "".join(chr(b) if 32 <= b < 127 else "." for b in frame)
+        print(f"[mprobe] {addr:#010x}: "
+              f"{frame.hex(' ') if frame else 'NONE':<23} "
+              f"{'u64=' + hex(val) if val is not None else ''}  {txt}",
+              flush=True)
+    return 0
+
+
 def action_bl0_info(port, trace=False):
     """Single-session read of BL1 BSS 0x02020000..0x02020200 (read-only).
 
@@ -1194,7 +1224,7 @@ def action_bl0_info(port, trace=False):
         txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
         print(f"[bl0] {0x02020000 + off:#x}: {chunk.hex(' '):<47} {txt}",
               flush=True)
-    ptrs = (0x0c, 0x2c, 0x64, 0xa4, 0x120, 0x124, 0x128, 0x16cc)
+    ptrs = (0x0c, 0x2c, 0x64, 0xa4, 0x120, 0x124, 0x128)
     print("[bl0] pointers:",
           {f"{0x02020000 + o:#x}": hex(struct.unpack_from("<I", data, o)[0])
            for o in ptrs}, flush=True)
@@ -1698,6 +1728,7 @@ def main():
                        help="attach to a live LOKE session without handshake")
     sub.add_parser("unlock-state")
     sub.add_parser("bl0-info")
+    sub.add_parser("mem-probe")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1779,6 +1810,8 @@ def main():
             return action_unlock_state(args.port, args.trace)
         if args.cmd == "bl0-info":
             return action_bl0_info(args.port, args.trace)
+        if args.cmd == "mem-probe":
+            return action_mem_probe(args.port, args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
