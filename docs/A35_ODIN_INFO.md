@@ -66,6 +66,27 @@ blank KEY2 slot until provisioning, and it confirms the return-code meanings
 (`0` = valid/key present, `0x3000213` = invalid, `0x3000214` = not
 programmed yet).
 
+### Samsung OTP v2.0 header (`halal-beef/lk3rd`, `platform/maestro9610/include/platform/otp_v20.h`)
+
+Official Samsung LK header confirming our exact ABI and return codes:
+`SMC 0xc2001014`, `CMD_W_ROM_SEC_BOOT_KEY = 0x1`,
+`CMD_W_USE_ROM_SEC_BOOT_KEY = 0x2`, `CMD_C_ROM_SEC_BOOT_KEY = 0x100`,
+`CMD_R_USE_ROM_SEC_BOOT_KEY = 0x101`, `CMD_R_BAN_ROM_SEC_BOOT_KEY = 0x102`,
+`CMD_W_OTP_SW_BLOCK = 0x1003`; `RV_OTP_CHECK_KEY_CMP_FAIL = 0x30213`,
+`RV_OTP_CHECK_KEY_NOT_FUSED = 0x30214`, `RV_OTP_PARAM_INVALID_KEY_LEN =
+0x85001`. `cm_otp_read_use_rom_sec_boot_key(uint64_t *output)` returns the
+use-key bit in `x2`.
+
+**Important risk this reveals:** our live `otp-fingerprint` reported
+`x2 = 1` for `0x101` (read USE_ROM_SEC_BOOT_KEY) and `0x102` (read BAN) = `0`.
+If `0x101=1` is the active use-key bit, Samsung's KEY2 is **already programmed
+and enabled** on this retail unit, which would mean a custom KEY2 `0x1` program
+cannot take effect (one-way OTP). This conflicts with the hope that retail units
+have a blank KEY2 bank; we cannot distinguish safely on hardware because the
+`0x100` check with synthetic keys crashed EL3. Treat the fuse outcome as
+**uncertain / possibly already fused** until a BootROM/EL3 dump or a sacrificial
+`--observable` run answers it.
+
 ### Hardware result (`tools/a35_dump_security.py --port COMx`, 2026-12-26)
 
 Read-only EL1 dump in Download Mode returned 6/7 frames (last PARAM frame
