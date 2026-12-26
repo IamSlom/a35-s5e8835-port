@@ -208,6 +208,40 @@ Mailbox codes: `0x1` = program SMC attempted, `0x2` = enable SMC attempted,
 program SMC error, `+0x10` = enable SMC error or flash
 `(op<<32)|reason`). Modelled by `tools\emu_observable_reset.py`.
 
+## 8. After the fuse — flash re-signed BL/AP and reboot
+
+A successful `--flash --bank2` already flashes and verifies all 12 re-signed BL
+images in the same session. Reboot normally; from now on **every** bootloader
+and Android image must be signed with the same keyset. Stock Samsung firmware
+will be rejected.
+
+If you only fused (or the flash aborted), re-enter Download Mode and flash the
+re-signed packages with **[Gabriel2392/brokkr-flash](https://github.com/Gabriel2392/brokkr-flash)**
+— **Odin does not detect this phone** (CDC `04e8:685d`, see
+`docs/WINDOWS_TRANSPORT.md` and `docs/ODIN_RECOVERY.md`):
+
+| Slot | File |
+|---|---|
+| BL | `work\BL_stock_RESIGNED.tar.md5` (or the matching build re-signed with `tools/sign_bl.py`) |
+| AP | `work\AP_RESIGNED.tar.md5` from `android-resigner` with the **same** keyset |
+| CP | stock CP from the same firmware package |
+| CSC | `HOME_CSC_*` to keep data (plain `CSC_*` wipes) |
+
+With Brokkr-flash: load BL, AP, CP and HOME_CSC, leave `Re-Partition` unchecked
+unless you are flashing `A35X_EUR_OPEN_RESIGNED.pit`, press `Start`, wait for
+`PASS!`, then reboot. If the phone shows `download failed detected: UL_KEYS`,
+flash the re-signed BL again (and the re-signed PIT if needed), then reboot.
+
+Notes:
+- Keep `keys-local/` backed up offline. Losing the keys after the one-way fuse
+  means the phone can never boot again.
+- Every future Samsung update must first be re-signed with `tools/sign_bl.py`
+  and `android-resigner` using that same keyset (same version / SW REV or newer).
+- Once your own key is active, the bootloader is permanently locked to *your*
+  chain — custom recovery, root and GSIs are possible by signing your own
+  boot/AP images; stock Samsung binaries are no longer accepted (upstream issue
+  #24 describes the same end state).
+
 ## Tool index
 
 | Path | Purpose |
@@ -230,14 +264,7 @@ Start with `docs/A35_BOOTLOADER_UNLOCK.md`,
 
 - [Gabriel2392/SVE-2026-3546](https://github.com/Gabriel2392/SVE-2026-3546) —
   SVE-2026-3546 / CVE-2026-21155 PoC and key derivation
-- [xcracker000/CVE-2024-56426](https://github.com/xcracker000/CVE-2024-56426) —
-  Samsung OTP key1/key2 selector table
-- [halal-beef/lk3rd](https://github.com/halal-beef/lk3rd),
-  [halal-beef/houston-pub](https://github.com/halal-beef/houston-pub),
-  [VDavid003/exynos-usbdl](https://github.com/VDavid003/exynos-usbdl),
-  [VDavid003/OpenExyBootchain](https://github.com/VDavid003/OpenExyBootchain)
 - [bitiza/m356b-key2-research](https://github.com/bitiza/m356b-key2-research) —
   M35 (`s5e8835`) fuse attempt and retrospective
 - [yuki493/s5e8835-sboot-probe](https://github.com/yuki493/s5e8835-sboot-probe) —
   static s5e8835 LK resolver study
-- Frédéric Basse — Exynos iROM BootROM emulation and `Key = signedData XOR OTP_key`
