@@ -195,19 +195,22 @@ def stage_verify(session, bundle, op_blob):
 
 
 def fuse_and_flash(session, bundle, op_blob, otp_data, entries,
-                   observable=False):
-    """Single-session A35 KEY2 fuse (0x1/0x2) + MMU-on flash engine.
+                   observable=False, bank2=False):
+    """Single-session A35 KEY2 fuse + MMU-on flash engine.
 
-    opt-in path: requires --irreversible --confirm FUSE-A35.
-    Runs the A35-correct fuse SMCs, then the hardware-verified MMU-on flash
-    engine over the staged 12-image op table, in one session with no reboot.
+    bank2=False: bank 1 (0x1/0x2) — Samsung's fused key, dead end on retail.
+    bank2=True:  bank 2 (0x16/0x17) — blank customer bank, with an in-payload
+                 read-only guard (0x114/0x115/0x116) that aborts before the
+                 first write SMC unless the bank is still NOT_FUSED/USE=0/BAN=0.
+    opt-in path: requires --irreversible plus the matching --confirm token.
     With observable=True (sacrificial-device diagnostics), the payload writes
     progress/status to 0xE0003000 and warm-resets into Download Mode instead
     of spinning, so the host can read the mailbox, OTP state and partitions.
     """
     stage2 = payloads.stage2_flash_engine(observable=observable)
     payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000,
-                                             observable=observable)
+                                             observable=observable,
+                                             bank2=bank2)
     ctx = session.build_context(A.MMU_DISABLE, A.LDP_BR_X2, A.LDP_BR_X2,
                                 A.STACK_ADDR, A.CLEAN_DCACHE,
                                 A.SPSR_EL1H_MASKED)
@@ -244,15 +247,17 @@ def fuse_and_flash(session, bundle, op_blob, otp_data, entries,
         return False
     frames = A._poll_frames(session, nframes, tag="[fuse]", frames=frames)
     values = [int.from_bytes(f, "little") for f in frames]
-    print(f"[fuse] smc_0x1={values[0]:#x} smc_0x2={values[1]:#x} "
+    p, e = (0x16, 0x17) if bank2 else (0x1, 0x2)
+    print(f"[fuse] smc_0x{p:x}={values[0]:#x} smc_0x{e:x}={values[1]:#x} "
           f"frames={len(values)}/{nframes}", flush=True)
     ok = values == want
-    print(f"[fuse] {'PASS - A35 KEY2 fuse + flash completed' if ok else 'FAIL'}"
+    print(f"[fuse] {'PASS - A35 bank2 fuse + flash completed' if bank2 and ok else 'PASS - A35 bank1 fuse + flash completed' if ok else 'FAIL'}"
           f" ({len(values)}/{nframes} frames)", flush=True)
     return ok
 
 
-def selftest(session, bundle, op_blob, otp_data, entries, observable=False):
+def selftest(session, bundle, op_blob, otp_data, entries, observable=False,
+             bank2=False):
     """Hardware self-test of the exact fuse payload with TWO independent gates.
 
     The staged payload is byte-for-byte a35_fuse_flash_writer(), except both
@@ -266,8 +271,10 @@ def selftest(session, bundle, op_blob, otp_data, entries, observable=False):
     path on real hardware without any SMC or flash.
     """
     stage2 = payloads.stage2_flash_engine()
-    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000)
-    if payload.count(SMC_ENC) != 2:
+    payload = payloads.a35_fuse_flash_writer(stage2, otp=0xE0002000,
+                                             bank2=bank2)
+    expected_smcs = 5 if bank2 else 2
+    if payload.count(SMC_ENC) != expected_smcs:
         print("SELFTEST FAIL - unexpected SMC pattern in fuse writer",
               flush=True)
         return False
@@ -307,7 +314,8 @@ def selftest(session, bundle, op_blob, otp_data, entries, observable=False):
              (0xE0002000, bytes(bad_otp)),
              (A.STACK_ADDR, stack),
              (A.REPLY_PTR, struct.pack("<Q", A.CTX_ADDR)[:6])]
-    print(f"[selftest] exact fuse writer, SMCs disabled (movn x0,#0), "
+    print(f"[selftest] exact bank{'2' if bank2 else '1'} fuse writer, "
+          f"{expected_smcs} SMCs disabled (movn x0,#0), "
           f"otp_data CRC corrupted, {len(bundle):#x} B bundle, "
           f"{len(entries)} ops, 1 frame", flush=True)
     session.enter_compressed()
@@ -343,6 +351,33 @@ def selftest(session, bundle, op_blob, otp_data, entries, observable=False):
     return ok
 
 
+def bank2_blank_check(session, otp_data):
+    """Read-only check that bank 2 is still blank: 0x114/0x115/0x116."""
+    sels = [(0x114, 0xE0002000), 0x115, 0x116]
+    code = payloads.otp_read_payload(sels)
+    nframes = 1 + 4 * len(sels)
+    try:
+        reply = session.boot_payload(code, extra=[(0xE0002000, otp_data)])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[bank2] staging failed: {type(exc).__name__}: {exc}",
+              flush=True)
+        return False
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = A._poll_frames(session, nframes, tag="[bank2]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    if len(values) != nframes or values[0] != int.from_bytes(b"OTPFPRNT", "little"):
+        print(f"[bank2] FAIL - got {len(values)}/{nframes} frames", flush=True)
+        return False
+    r = [values[1 + 4 * i:5 + 4 * i] for i in range(len(sels))]
+    ok = (r[0][0] == 0x30214 and r[1][2] == 0 and r[2][2] == 0)
+    print(f"[bank2] 0x114 CHECK={r[0][0]:#x} (want 0x30214), "
+          f"0x115 USE={r[1][2]:#x}, 0x116 BAN={r[2][2]:#x} "
+          f"-> {'BLANK' if ok else 'NOT BLANK - DO NOT FUSE'}", flush=True)
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bl", type=pathlib.Path,
@@ -359,12 +394,16 @@ def main():
                     help="stage the exact fuse payload with SMCs disabled and "
                          "a bad otp_data CRC (no fuse, no flash); needs --port")
     ap.add_argument("--flash", action="store_true",
-                    help="A35 KEY2 fuse (0x1/0x2) + MMU-on flash in one session; "
-                         "requires --irreversible --confirm FUSE-A35")
+                    help="A35 KEY2 fuse + MMU-on flash in one session; requires "
+                         "--irreversible and --confirm (FUSE-A35-BANK2 for --bank2)")
+    ap.add_argument("--bank2", action="store_true",
+                    help="target the blank bank-2 OTP selectors 0x16/0x17 "
+                         "(with read-only 0x114/0x115/0x116 guard); "
+                         "without it, bank 1 (0x1/0x2) is Samsung's fused key")
     ap.add_argument("--irreversible", action="store_true",
                     help="opt in to the one-way KEY2 fuse")
     ap.add_argument("--confirm", default="",
-                    help="explicit confirmation token FUSE-A35 for --flash")
+                    help="confirmation token FUSE-A35-BANK2 (--bank2) or FUSE-A35")
     ap.add_argument("--resume", action="store_true",
                     help="attach to a live LOKE session without handshake")
     ap.add_argument("--observable", action="store_true",
@@ -379,10 +418,11 @@ def main():
     if args.observable and not (args.flash or args.selftest):
         print("FAIL: --observable requires --flash or --selftest", flush=True)
         return 2
+    want_confirm = "FUSE-A35-BANK2" if args.bank2 else "FUSE-A35"
     if args.flash:
         missing = [x for x, ok in (
             ("--irreversible", args.irreversible),
-            ("--confirm FUSE-A35", args.confirm == "FUSE-A35"),
+            (f"--confirm {want_confirm}", args.confirm == want_confirm),
             ("--port", bool(args.port)),
         ) if not ok]
         if missing:
@@ -415,6 +455,9 @@ def main():
         _b, _o, _e, checks, _v = build_plan(args.bl, args.pit, args.keys,
                                             session)
         ok &= all(c for _n, c in checks)
+        if args.bank2:
+            otp = F.otp_data(True, args.keys / "hmac.bin")
+            ok &= bank2_blank_check(session, otp)
         print("PREFLIGHT OK - fail-closed gates pass, nothing written"
               if ok else "PREFLIGHT FAIL CLOSED", flush=True)
         return 0 if ok else 1
@@ -437,12 +480,17 @@ def main():
             print("[fuse] observable mode: status mailbox 0xe0003000, "
                   "warm reset into Download Mode after completion/abort",
                   flush=True)
+        if args.bank2:
+            print("[fuse] BANK 2 (0x16/0x17) with in-payload blank guard; "
+                  "sacrificial device only", flush=True)
         return 0 if fuse_and_flash(session, bundle, op_blob, otp, entries,
-                                   observable=args.observable) else 1
+                                   observable=args.observable,
+                                   bank2=args.bank2) else 1
     if args.selftest:
         otp = F.otp_data(True, args.keys / "hmac.bin")
         return 0 if selftest(session, bundle, op_blob, otp, entries,
-                             observable=args.observable) else 1
+                             observable=args.observable,
+                             bank2=args.bank2) else 1
     return 0 if stage_verify(session, bundle, op_blob) else 1
 
 

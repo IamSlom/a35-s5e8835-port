@@ -161,28 +161,47 @@ python tools\flash_images.py --preflight --port COMx --keys keys-local `
     --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 python tools\flash_images.py --stage-verify --port COMx --keys keys-local `
     --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
-python tools\flash_images.py --selftest --port COMx --keys keys-local `
+python tools\flash_images.py --selftest --bank2 --port COMx --keys keys-local `
     --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 ```
 
-`--selftest` stages the exact fuse writer with both `smc #0` patched out and a
-corrupted `otp_data` CRC: no SMC, no flash, no fuse.
+`--selftest` stages the exact (bank 1 or `--bank2`) fuse writer with every
+`smc #0` patched out and a corrupted `otp_data` CRC: no SMC, no flash, no fuse.
+Add `--bank2` to `--preflight` to also verify bank 2 is still blank
+(`0x114 = 0x30214`, `0x115 = 0`, `0x116 = 0`).
 
-## 7. Armed fuse + flash — NOT ENABLED FOR BANK 2 YET
+## 7. Armed fuse + flash — sacrificial device only
 
-**Do not run `flash_images.py --flash` on your phone.** Its current ARM64
-payload calls `w1=0x1`/`0x2` — **bank 1**, which is already fused with
-Samsung's key and is a dead end. The correct bank-2 sequence
-(`w1=0x16` program, `w1=0x17` enable, `w1=0x101`/`0x115` readback) is
-implemented in `tools/payloads.py::fuse_smc_sequence()` and modelled in
-`tools/emu_silicon_chain.py`, but the `--flash` CLI has **not** been switched
-to it. A future bank-2 run must be gated behind a separate
-`--irreversible --confirm FUSE-A35-BANK2` and a sacrificial device only.
+**Do not run this on your working phone.** Bank 2 is the only viable target;
+bank 1 (`0x1`/`0x2`, default without `--bank2`) is Samsung's fused key.
 
-Observable diagnostics for a sacrificial run are already modelled in
-`tools/emu_observable_reset.py` (`--observable` status mailbox at
-`0xe0003000` + warm reset back into Download Mode); see
-`docs/A35_VIRTUAL_SESSION.md`.
+```powershell
+python tools\flash_images.py --flash --bank2 --irreversible `
+    --confirm FUSE-A35-BANK2 --port COMx --keys keys-local `
+    --bl work\BL_stock_RESIGNED.tar.md5 `
+    --pit firmware\csc\A35X_EUR_OPEN.pit [--observable]
+```
+
+`--bank2` uses `w1=0x16` (program) and `w1=0x17` (enable) with an **in-payload
+read-only guard** (`0x114` CHECK must return `0x30214` NOT_FUSED, `0x115` USE=0,
+`0x116` BAN=0) that aborts before the first write SMC if bank 2 is not blank.
+It requires the separate `--confirm FUSE-A35-BANK2` token; without all three of
+`--irreversible`, the matching `--confirm`, and `--port`, the tool exits before
+any USB traffic. In one session it then re-enables the MMU and flashes all 12
+re-signed BL images with read-back verification (`40/40` frames).
+
+`--observable` writes progress/status to `0xe0003000` and warm-resets back into
+Download Mode instead of spinning, so a sacrificial run can be diagnosed:
+
+```powershell
+python tools\a35_exec.py --port COMx read 0xe0003000 0x20
+python tools\a35_exec.py --port COMx otp-key2-probe
+```
+
+Mailbox codes: `0x1` = program SMC attempted, `0x2` = enable SMC attempted,
+`0x600d` = all 12 images flashed and verified, `0xdead` = aborted (`+0x8` =
+program SMC error, `+0x10` = enable SMC error or flash
+`(op<<32)|reason`). Modelled by `tools\emu_observable_reset.py`.
 
 ## Tool index
 

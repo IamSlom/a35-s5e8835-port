@@ -1910,15 +1910,23 @@ sf_loop:
 
 def a35_fuse_flash_writer(stage2, otp=0xE0002000, dest=TEXT_STAGE2_ADDR,
                           payload_base=0xC5000000, blob_off=None,
-                          tx_fn=0xF480FE9C, smc=LIVE_ID_SMC, observable=False):
+                          tx_fn=0xF480FE9C, smc=LIVE_ID_SMC, observable=False,
+                          bank2=False):
     """MMU-off A35 fuse + MMU-on flash engine launcher (opt-in armed path).
 
     Copies `stage2` (the MMU-on flash engine) into LK text padding, runs the
-    A35 KEY2 fuse SMCs from LK's own ABI (0x1 program with `otp`, 0x2 enable),
-    streams their two status frames, then enables the MMU through 0xf481db4c
-    with x30=dest so the MMU-on flash engine runs with the staged op table.
+    fuse SMCs, streams their two status frames, then enables the MMU through
+    0xf481db4c with x30=dest so the MMU-on flash engine runs with the staged
+    op table.
 
-    A35 OTP ABI: docs/A35_KEY2_ABI.md.  Only for an explicitly opted-in run.
+    bank2=False (bank 1 / Samsung's fused key — dead end on retail):
+        0x1 program with `otp`, 0x2 enable.
+    bank2=True (blank customer bank — the intended target):
+        read-only guard 0x114 CHECK (expect 0x30214 NOT_FUSED), 0x115 USE=0,
+        0x116 BAN=0, then 0x16 program with `otp`, 0x17 enable.  Any failed
+        guard aborts before the first write SMC.
+
+    Only for an explicitly opted-in run on an expendable device.
     """
     if blob_off is None:
         blob_off = 0x800 if observable else 0x400
@@ -1938,6 +1946,37 @@ def a35_fuse_flash_writer(stage2, otp=0xE0002000, dest=TEXT_STAGE2_ADDR,
     err2 = (f"{_imm64('x9', STATUS_ADDR)}\n    movz w10, #0xdead\n"
             "    str w10, [x9]\n    str x19, [x9, #0x10]\n"
             f"    dc civac, x9\n    dsb sy\n{REBOOT_TO_DOWNLOAD}") if observable else "    b ."
+    fuse_prog_comment = ("// SMC 0x16: W_ROM_SEC_BOOT_KEY2"
+                         if bank2 else "// SMC 0x1: ROM_SECURE_BOOT_KEY program")
+    # Read-only fail-closed guard for bank 2: never reach 0x16 unless the bank
+    # is genuinely blank (NOT_FUSED, USE=0, BAN=0) at the moment of arming.
+    bank2_guard = f"""
+    {_imm64('x0', smc)}
+    mov w1, #0x114
+    {_imm64('x2', otp)}
+    mov x3, xzr
+    dsb sy
+    smc #0
+    {_imm64('x9', 0x30214)}
+    cmp x0, x9
+    b.ne fuse_err1
+    {_imm64('x0', smc)}
+    mov w1, #0x115
+    mov x2, xzr
+    mov x3, xzr
+    dsb sy
+    smc #0
+    cbnz x0, fuse_err1
+    cbnz x2, fuse_err1
+    {_imm64('x0', smc)}
+    mov w1, #0x116
+    mov x2, xzr
+    mov x3, xzr
+    dsb sy
+    smc #0
+    cbnz x0, fuse_err1
+    cbnz x2, fuse_err1
+    """
     code = asm(f"""
     movz x9, #0xfe00
     movk x9, #0xe00f, lsl #16
@@ -1950,9 +1989,10 @@ copy_loop:
     strb w22, [x20], #1
     subs w21, w21, #1
     b.ne copy_loop
-{prog1}    // SMC 0x1: ROM_SECURE_BOOT_KEY program (x2 = &otp_data, 0xa0 bytes)
+{bank2_guard if bank2 else ''}    // fuse program: bank2=0x16, bank1=0x1 (x2 = &otp_data, 0xa0 bytes)
+{prog1}    {fuse_prog_comment}
     {_imm64('x0', smc)}
-    mov w1, #0x1
+    mov w1, #{0x16 if bank2 else 0x1}
     {_imm64('x2', otp)}
     mov x3, xzr
     dsb sy
@@ -1968,9 +2008,9 @@ copy_loop:
     {_imm64('x9', tx_fn)}
     blr x9
     cbnz w19, fuse_err1
-{prog2}    // SMC 0x2: USE_ROM_SEC_BOOT_KEY program (enable)
+{prog2}    // fuse enable: bank2=0x17, bank1=0x2
     {_imm64('x0', smc)}
-    mov w1, #0x2
+    mov w1, #{0x17 if bank2 else 0x2}
     mov x2, xzr
     mov x3, xzr
     dsb sy
