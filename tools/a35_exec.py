@@ -1211,6 +1211,47 @@ def action_mem_probe(port, trace=False, addrs=BOOTROM_CANDIDATES):
     return 0
 
 
+def action_sip_key_probe(port, sel=7, smc=0xC200101D, trace=False):
+    """Single read-like SMC 0xc200101d probe with harx.bin's exact ABI."""
+    sels = (f"0xc200101d w1={sel:#x}",)
+    session = Session(port, trace)
+    session.handshake()
+    code = payloads.sip_key_probe(smc=smc, sel=sel)
+    nframes = 30
+    print(f"[sip] SMC {smc:#x} w1={sel:#x}, 0xc0 buffer @0xe0002000, "
+          f"{len(code)}B payload, {nframes} frames", flush=True)
+    try:
+        reply = session.boot_payload(code)
+    except Exception as exc:
+        print(f"[sip] staging failed: {type(exc).__name__}: {exc}", flush=True)
+        return 1
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = _poll_frames(session, nframes, tag="[sip]", frames=frames)
+    for idx, frame in enumerate(frames[:8]):
+        print(f"[sip] frame {idx}: {frame.hex(' ')} "
+              f"u64={int.from_bytes(frame, 'little'):#018x}", flush=True)
+    if not frames or frames[0] != b"SIPKEY!!":
+        print(f"[sip] FAIL - got {len(frames)}/{nframes} frames (EL3 may have faulted)",
+              flush=True)
+        return 1
+    regs = [int.from_bytes(f, "little") for f in frames[1:6]]
+    print(f"[sip] x0={regs[0]:#x} x1={regs[1]:#x} x2={regs[2]:#x} "
+          f"x3={regs[3]:#x} x4={regs[4]:#x}", flush=True)
+    buf = b"".join(frames[6:])
+    if any(buf):
+        print(f"[sip] nonzero buffer ({len(buf)}B):", flush=True)
+        for off in range(0, len(buf), 16):
+            chunk = buf[off:off + 16]
+            txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+            print(f"[sip]  +{off:#04x}: {chunk.hex(' '):<47} {txt}", flush=True)
+    else:
+        print("[sip] returned buffer all zeros", flush=True)
+    print("[sip] PASS - single SMC complete, no OTP write, no flash", flush=True)
+    return 0
+
+
 def action_bl0_info(port, trace=False):
     """Single-session read of BL1 BSS 0x02020000..0x02020200 (read-only).
 
@@ -1730,6 +1771,10 @@ def main():
     sub.add_parser("unlock-state")
     sub.add_parser("bl0-info")
     sub.add_parser("mem-probe")
+    sip = sub.add_parser("sip-key-probe")
+    sip.add_argument("--sel", type=lambda v: int(v, 0), default=7,
+                     help="w1 selector (default 7 from harx.bin @0x34d0)")
+    sip.add_argument("--smc", type=lambda v: int(v, 0), default=0xC200101D)
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1813,6 +1858,9 @@ def main():
             return action_bl0_info(args.port, args.trace)
         if args.cmd == "mem-probe":
             return action_mem_probe(args.port, args.trace)
+        if args.cmd == "sip-key-probe":
+            return action_sip_key_probe(args.port, args.sel, args.smc,
+                                        args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

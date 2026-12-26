@@ -796,6 +796,94 @@ sf_loop:
     """)
 
 
+def sip_key_probe(smc=0xC200101D, sel=7, buf=0xE0002000,
+                  tx_fn=0xF480FE9C):
+    """MMU-off single SMC 0xc200101d probe using harx.bin's exact ABI.
+
+    harx.bin @0x34d0 calls: x0=0xc200101d, w1=7, x2=0xc0-byte buffer,
+    x3=0, x4=0, then `smc #0`.  We zero the 0xc0-byte physical buffer at
+    0xE0002000, clean its cache lines, issue ONE SMC, then stream:
+      "SIPKEY!!" + x0..x4 + 24 qwords of the returned buffer (30 frames).
+    No OTP 0xc2001014 write, no flash, no DRAM pointer above 0xe0002000.
+    May be rejected by EL3 (error in x0) or fault; ends in `b spin`.
+    """
+    lines = ["""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    """ + _imm64("x19", int.from_bytes(b"SIPKEY!!", "little")) + """
+    str x19, [sp, #0]
+    """ + _imm64("x20", buf) + """
+    mov x21, x20
+    add x22, x21, #0xc0
+zero_buf:
+    str xzr, [x21], #8
+    cmp x21, x22
+    b.lo zero_buf
+clean_buf:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x22
+    b.lo clean_buf
+    dsb sy
+    """ + _imm64("x0", smc) + f"""
+    mov w1, #{sel:#x}
+    """ + _imm64("x2", buf) + """
+    mov x3, xzr
+    mov x4, xzr
+    dsb sy
+    smc #0
+    str x0, [sp, #0x08]
+    str x1, [sp, #0x10]
+    str x2, [sp, #0x18]
+    str x3, [sp, #0x20]
+    str x4, [sp, #0x28]
+    """ + _imm64("x20", buf) + """
+    add x21, x20, #0xc0
+inval_buf:
+    dc ivac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo inval_buf
+    dsb sy
+    """ + _imm64("x19", buf) + """
+    add x20, sp, #0x30
+    mov w21, #0xc0
+copy_buf:
+    ldr x22, [x19], #8
+    str x22, [x20], #8
+    subs w21, w21, #8
+    b.ne copy_buf
+    mov x20, sp
+    add x21, sp, #0x100
+clean_out:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean_out
+    dsb sy
+    add x22, sp, #8
+    mov w23, #30
+    bl send_frames
+spin:
+    b spin
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    """ + _imm64("x9", tx_fn) + """
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """]
+    return asm("\n".join(lines))
+
+
 def stage2_mem_probe(addresses, tx_fn=0xF480FE9C):
     """MMU-on read-only scan of arbitrary addresses; streams one 8-byte frame each.
 
