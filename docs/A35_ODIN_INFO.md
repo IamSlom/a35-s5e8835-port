@@ -66,6 +66,21 @@ blank KEY2 slot until provisioning, and it confirms the return-code meanings
 (`0` = valid/key present, `0x3000213` = invalid, `0x3000214` = not
 programmed yet).
 
+### Hardware result (`tools/a35_dump_security.py --port COMx`, 2026-12-26)
+
+Read-only EL1 dump in Download Mode returned 6/7 frames (last PARAM frame
+dropped by usbser), all **zero**:
+
+```
+decision flags 0xf4caa620..0xf4caa638: 0 x 4
+use-key flag   0xf4caaf50..0xf4caaf60: 0 x 2
+```
+
+So Download Mode does **not** run (or does not preserve) the normal-boot
+`make_security_decisions` flag path — these BSS flags cannot tell us whether
+KEY2 is fused. No OTP write, no SMC, no flash; payload ends in `b spin`
+(reboot into Download Mode afterwards).
+
 **Still unobservable safely:** whether KEY2 is already programmed on a
 particular retail unit (the `0x100` check with synthetic keys crashed EL3 on
 this hardware), EL3's charge-pump validation order, and BL0's acceptance of
