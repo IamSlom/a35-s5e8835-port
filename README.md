@@ -165,8 +165,13 @@ python tools\flash_images.py --selftest --bank2 --port COMx --keys keys-local `
     --bl work\BL_stock_RESIGNED.tar.md5 --pit firmware\csc\A35X_EUR_OPEN.pit
 ```
 
-`--selftest` stages the exact (bank 1 or `--bank2`) fuse writer with every
-`smc #0` patched out and a corrupted `otp_data` CRC: no SMC, no flash, no fuse.
+`--selftest` stages the exact (bank 1 or `--bank2`) fuse writer with the fuse
+`smc #0` instructions patched to `movn x0,#0` and a corrupted `otp_data` CRC:
+no SMC, no flash, no fuse. For `--bank2`, the three read-only guard SMCs
+(`0x114`/`0x115`/`0x116`) are branched over in selftest so the two fuse SMC
+status frames can be validated; the guard itself is active in `--flash`.
+Hardware-verified on `A356EXXUBEZJ2`: `smc_0x1_disabled=0xffffffffffffffff`,
+`SELFTEST OK`, 0 writes, 0 fuse.
 Add `--bank2` to `--preflight` to also verify bank 2 is still blank
 (`0x114 = 0x30214`, `0x115 = 0`, `0x116 = 0`).
 
