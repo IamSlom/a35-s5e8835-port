@@ -28,3 +28,22 @@ reverse engineered from the available firmware images.
 This confirms the earlier safety conclusion: the OTP write ABI cannot be
 validated offline, and `0x16`/`0x17` must never be invoked on the working
 phone (M35 audit: no invalid-CRC probing, no hardware write invocations).
+
+## 2026-12-26 correction — two important PLAINTEXT images were missed
+
+A full entropy/string sweep of all 12 BL images (`firmware/bl_zj2/`) found:
+
+| Image | Reality |
+|---|---|
+| `fld.bin` | **Plaintext ARM64 BL1** (`0x0..0x2600`, base `0x02020000`), strings `BL1:ver `, `Ready to rx EPBL`, `FLD`/`fld.bin`. See `A35_BL1_RE.md`. |
+| `harx.bin` | **Plaintext ARM64 BL31 / H-Arx EL3 plug-in** (~116 KiB, `Exynos_H-Arx`): `bl31_platform_setup`, `exynos_hvc_svc`, `exynos_subsystem_verify_fw`, `SMC_CM_SECURE_BOOT`, `SMC_CM_SSS_HASH`, `NON_SECURE_CHIP`, `SECURE_TEST_KEY`. It is a secure-OS / subsystem-FW verifier plug-in, **not** the OTP eFuse SMC handler. |
+| `uh.bin` | Plaintext ST2 REE (Rust, `harx_rlp`, `uH_*` symbols). |
+| `keystorage.bin`, `vbmeta.img`, `dtp.bin`, `tzar.img` | Partially plaintext (AVB keys / TEE ELFs). |
+| `tzsw.img`, `ldfw.img`, `ssp.img`, `up_param.bin` | Still high-entropy encrypted/compressed. |
+
+**HMAC key search:** neither the upstream demo `hmac.bin` (`eba3575f...`),
+nor our fresh `keys-test/hmac.bin` (`c90c22b3...`), nor the demo `fuse_key`
+(`43c88ab6...`) appears anywhere in any of the 12 BL images. A 32-byte
+high-entropy window scan over `harx.bin` found only ARM64 prologue/epilogue
+byte patterns, no embedded key blob. So **no BL0 HMAC key is exposed by the
+OTA**; BL0 BootROM and the encrypted `tzsw.img` EL3 monitor remain unreadable.
