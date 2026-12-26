@@ -77,15 +77,23 @@ Official Samsung LK header confirming our exact ABI and return codes:
 0x85001`. `cm_otp_read_use_rom_sec_boot_key(uint64_t *output)` returns the
 use-key bit in `x2`.
 
-**Important risk this reveals:** our live `otp-fingerprint` reported
-`x2 = 1` for `0x101` (read USE_ROM_SEC_BOOT_KEY) and `0x102` (read BAN) = `0`.
-If `0x101=1` is the active use-key bit, Samsung's KEY2 is **already programmed
-and enabled** on this retail unit, which would mean a custom KEY2 `0x1` program
-cannot take effect (one-way OTP). This conflicts with the hope that retail units
-have a blank KEY2 bank; we cannot distinguish safely on hardware because the
-`0x100` check with synthetic keys crashed EL3. Treat the fuse outcome as
-**uncertain / possibly already fused** until a BootROM/EL3 dump or a sacrificial
-`--observable` run answers it.
+**Important risk this reveals:** `platform/exynos9830/security/otp_v20.c`
+implements `cm_otp_read_use_rom_sec_boot_key()` as `r1 = CMD_R_USE_ROM_SEC_BOOT_KEY
+(0x101)`, `r2 = 0`, then `*output = r2` — so `x2` is literally the
+USE_ROM_SEC_BOOT_KEY bit. Our live `otp-fingerprint` reported `x2 = 1` for
+`0x101` (and `0x102` BAN = `0`). That means Samsung's KEY2 use-key bit is
+**already set** on this booted retail unit: KEY2 is almost certainly already
+programmed and active (either at the factory or by LK's own
+`make_security_decisions` auto-provision path on first boot). A one-way OTP
+cannot be overwritten with our key — so a custom KEY2 `0x1` program on this
+phone is unlikely to work and risks bricking it.
+
+The only remaining hope is that A35's EL3 maps `0x1`/`0x2` to a *separate*
+blank customer keybank (like Exynos 990's `0x16`/`0x17` vs `0x1`/`0x2`), but
+A35 LK only uses `0x1`/`0x2`, and `0x100` with a synthetic key crashed EL3 —
+consistent with an already-burned, mismatched key. We cannot confirm safely on
+hardware; a BootROM/EL3 dump is the only way to settle it without spending a
+device.
 
 ### Hardware result (`tools/a35_dump_security.py --port COMx`, 2026-12-26)
 
