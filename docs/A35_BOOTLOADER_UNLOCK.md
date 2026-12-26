@@ -159,6 +159,9 @@ mark `w1=5` (erase public_key), `9` (block AVB commands), and
 `43c88ab6aa5835c00372ea3515478b0655854b6938c9826102e33139d515b612`
 (`crc32=0x8C53BDC3`). This is the keyset our silicon-like model says BL0 would
 accept, generated via our standalone tooling with no SVE-folder dependency.
+Hardware read-only confirmation with that exact keyset:
+`otp-key2-check --keys keys-demo` → `fuse_key=43c88ab6aa5835c0...`,
+`crc32=0x8c53bdc3`, `0x114` → **`0x30214` (NOT_FUSED)**.
 
 ### Hard-warning precedent (same SoC)
 
