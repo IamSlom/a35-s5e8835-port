@@ -67,23 +67,32 @@ BL0 dispatcher installed at `[0x020200a4]`), real `payloads.fuse_smc_sequence()`
 (`0x16`→`0x17`→`0x101` against mocked two-bank EL3), and real
 `payloads.bl0_hmac_check()` over a freshly ST1-re-signed `fld.bin`.
 
-**BL0 key-commitment hypothesis:** `fuse_key = HMAC(hmac.bin, st1_pub[:136])[:32]
-XOR hmac.bin` is a one-way commitment. If BL0 ROM knows `hmac.bin` (e.g. the
-public Samsung test HMAC key from upstream `signer/keys`), then a fuse value
-derived from a *different*, freshly generated `hmac.bin` cannot match BL0's
-commitment and BL0 rejects the image. The model reproduces both public
-datapoints:
+**BL0 key derivation (CORRECTED — documented by Frédéric Basse, Exynos iROM
+emulation, `fredericb.info/2018/03/emulating-exynos-4210-bootrom-in-qemu.html`):**
+the HMAC key is **not** stored in ROM and does **not** need to be known in
+advance. BL0 recovers it at runtime from the OTP fuse and the image itself:
 
-| keyset | fuse value | BL0 verdict (model) | real-world analogue |
-|---|---|---|---|
-| upstream demo `signer/keys` | `43c88ab6...` | **BOOT ACCEPTED** | upstream s5e8825/s5e9925 fused devices boot |
-| fresh `keys-test` | `a4523c17...` | **REJECTED → BRICK** | M35 `0x16`/`0x17` hard brick (fresh keyset) |
+```
+signedData = fld.bin ST1 footer HMAC = HMAC-SHA512(hmac.bin, st1_pub[:136])[:32]
+Key        = signedData XOR OTP_key                  (= hmac.bin)
+verify     = HMAC-SHA512(Key, st1_pub[:136])[:32] == signedData
+```
 
-This is a **model**, not BL0 ROM: it is the first hypothesis explaining both
-real outcomes, and it means any future bank-2 attempt should use the upstream
-demo keyset rather than a freshly generated one. `OTP_KEY2_CRC = 0x8C53BDC3`
-from upstream `loader/payload.c` also independently confirms our `otp_data`
-CRC32 formula.
+Verified numerically on both our fresh `keys-test` and upstream's demo keys:
+`derived_key == hmac.bin` and `HMAC(derived_key, pub) == signedData`.
+`emu_silicon_chain.py` now models this and gives:
+
+| scenario | BL0 verdict (model) |
+|---|---|
+| demo keys fused + demo keys signed | **BOOT ACCEPTED** |
+| fresh keys fused + fresh keys signed | **BOOT ACCEPTED** |
+| demo fused + fresh signed (mismatch) | **REJECTED → BRICK** (SVE issue #20) |
+
+So **fresh keys are fine**; our earlier "BL0 only knows the demo HMAC key"
+hypothesis was **wrong**. The M35 brick was not caused by key freshness — the
+likely causes are a fuse/image keyset mismatch or the unknown post-fuse
+BL0/EL3 policy. `OTP_KEY2_CRC = 0x8C53BDC3` from upstream `loader/payload.c`
+independently confirms our `otp_data` CRC32 formula.
 
 ## Samsung's actual burning path (where the OTP code lives)
 

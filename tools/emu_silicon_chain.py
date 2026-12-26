@@ -15,10 +15,17 @@ Models only what is absent from OTAs (MOCKED, clearly labelled):
     i.e. the one-way eFuse commitment that ties a fused KEY2 to the HMAC key
     BL0 uses to verify fld.bin's ST1 footer.
 
+BL0 key derivation (Frédéric Basse, Exynos iROM BootROM emulation):
+    signedData = ST1 footer HMAC in fld.bin  (= HMAC(hmac.bin, st1_pub[:136])[:32])
+    Key        = signedData XOR OTP_key      (= hmac.bin, recovered at runtime!)
+    verify     = HMAC(Key, st1_pub[:136])[:32] == signedData
+So BL0 does NOT need hmac.bin baked into ROM: ANY keyset works as long as the
+fused OTP value and the re-signed fld.bin come from the SAME keyset.
+
 Scenarios (no hardware touched, no OTP written):
-  demo   : fuse upstream's public demo key; BL0 ROM knows that HMAC key -> BOOT
-  fresh  : fuse a freshly generated key (like keys-test / M35); BL0 ROM does
-           NOT know that HMAC key -> commitment mismatch -> BRICK
+  demo      : fuse demo key + sign with demo keys    -> BOOT
+  fresh     : fuse fresh key + sign with fresh keys  -> BOOT
+  mismatched: fuse demo key + sign with fresh keys   -> REJECT (SVE issue #20)
 """
 import hashlib
 import hmac
@@ -144,13 +151,14 @@ def run_fuse(key):
     return state, results
 
 
-def bl0_verify(bl0_hmac_key, fused_key, signed_fld, st1_pub):
-    """MOCKED BL0 BootROM: key commitment + ST1 HMAC + real ARM64 HMAC check."""
-    commit = st1_hmac(bl0_hmac_key, st1_pub)
-    committed_fuse = bytes(a ^ b for a, b in zip(commit, bl0_hmac_key))
-    commit_ok = committed_fuse == fused_key
+def bl0_verify(fused_key, signed_fld, st1_pub):
+    """MOCKED BL0 BootROM: Key = signedData XOR OTP_key, then HMAC verify."""
     foot = struct.unpack_from("<I", signed_fld, 0)[0] * 512 - cs.ST1_FOOTER
-    footer_hmac = signed_fld[foot + 1812:foot + 1844]
+    signed_data = bytes(signed_fld[foot + 1812:foot + 1844])
+    bl0_key = bytes(a ^ b for a, b in zip(signed_data, fused_key))
+    commit = st1_hmac(bl0_key, st1_pub)
+    commit_ok = commit == signed_data
+    footer_hmac = signed_data
     hmac_ok = footer_hmac == commit
     sig_ok = True
     try:
@@ -170,7 +178,7 @@ def bl0_verify(bl0_hmac_key, fused_key, signed_fld, st1_pub):
     mu.mem_map(FLD, 0x400000)
     mu.mem_write(FLD, signed_fld)
     mu.mem_map(0xE0000000, 0x110000)
-    mu.mem_write(KEY, bl0_hmac_key)
+    mu.mem_write(KEY, bl0_key)
     mu.mem_write(PUB, st1_pub)
     mu.mem_map(0xF4800000, 0x200000)
     mu.mem_write(HOOK, bytes.fromhex("c0035fd6"))
@@ -198,14 +206,14 @@ def bl0_verify(bl0_hmac_key, fused_key, signed_fld, st1_pub):
         pass
     return {"commit_ok": commit_ok, "hmac_ok": hmac_ok, "sig_ok": sig_ok,
             "arm64_hmac_ok": frames == [1],
-            "committed_fuse": committed_fuse.hex()[:16],
+            "derived_key": bl0_key.hex()[:16],
             "footer_hmac": footer_hmac.hex()[:16]}
 
 
-def scenario(name, keys, bl0_hmac_key):
+def scenario(name, fuse_keys, sign_keys):
     print(f"\n=== SCENARIO {name} ===", flush=True)
-    k = key2.fuse_key(keys)
-    ks = cs.Keys.load(keys)
+    k = key2.fuse_key(fuse_keys)
+    ks = cs.Keys.load(sign_keys)
     pub = cs.pub_blob(ks.st1)[:136]
     stock = (ROOT / "firmware" / "bl_zj2" / "fld.bin").read_bytes()
 
@@ -227,7 +235,7 @@ def scenario(name, keys, bl0_hmac_key):
     signed = bytearray(stock[:declared])
     cs.sign_st1(signed, ks, rb=11, image_type=4)
     signed += stock[declared:]
-    verdict = bl0_verify(bl0_hmac_key, state["bank2"], bytes(signed), pub)
+    verdict = bl0_verify(state["bank2"], bytes(signed), pub)
     for kk, vv in verdict.items():
         print(f"[bl0]  {kk}: {vv}", flush=True)
     ok = all(verdict[x] for x in ("commit_ok", "hmac_ok", "sig_ok", "arm64_hmac_ok"))
@@ -240,14 +248,14 @@ def scenario(name, keys, bl0_hmac_key):
 
 
 def main():
-    demo_keys = cs.Keys.load(DEMO_KEYS)
-    demo_hmac = demo_keys.hmac_key  # public Samsung test HMAC key in BL0 ROM (hypothesis)
-    a = scenario("demo keys (upstream public test keyset)", DEMO_KEYS, demo_hmac)
-    b = scenario("fresh keys (keys-test / M35-style)", FRESH_KEYS, demo_hmac)
-    print("\nCONCLUSION (MOCKED BL0 commitment, not BL0 ROM): "
-          "demo accepts, fresh rejects -> matches upstream successes + M35 brick.",
-          flush=True)
-    return 0 if a and not b else 1
+    a = scenario("demo keys fused + demo keys signed", DEMO_KEYS, DEMO_KEYS)
+    b = scenario("fresh keys fused + fresh keys signed", FRESH_KEYS, FRESH_KEYS)
+    c = scenario("MISMATCH: demo fused + fresh signed", DEMO_KEYS, FRESH_KEYS)
+    print("\nCONCLUSION (Basse's Exynos iROM key derivation): "
+          "any self-consistent keyset is accepted by BL0; a mismatched "
+          "fuse/image pair is rejected (SVE issue #20). Keyset freshness is "
+          "NOT the brick cause.", flush=True)
+    return 0 if a and b and not c else 1
 
 
 if __name__ == "__main__":

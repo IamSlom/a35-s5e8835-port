@@ -162,6 +162,10 @@ accept, generated via our standalone tooling with no SVE-folder dependency.
 Hardware read-only confirmation with that exact keyset:
 `otp-key2-check --keys keys-demo` → `fuse_key=43c88ab6aa5835c0...`,
 `crc32=0x8c53bdc3`, `0x114` → **`0x30214` (NOT_FUSED)**.
+**Correction (2026-12-26, Frédéric Basse's Exynos iROM derivation):** BL0
+computes `Key = signedData XOR OTP_key` at runtime, so **freshly generated keys
+work just as well as the demo keys**; a fuse/image keyset mismatch is the real
+brick mechanism (SVE issue #20), not key freshness. See `A35_BL1_RE.md`.
 
 ### Hard-warning precedent (same SoC)
 
