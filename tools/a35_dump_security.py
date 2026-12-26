@@ -71,9 +71,33 @@ def main():
     frames = []
     reply = s.write_mem(0, A.TX_TRAMPOLINE,
                         struct.pack("<Q", A.CONTEXT_RESTORE), raw=True)
+    print(f"[secinfo] arm reply {reply.hex(' ')}", flush=True)
     if reply[:4] != b"\x66\x00\x00\x00":
         frames.append(reply)
-    frames = A._poll_frames(s, NFRAMES, tag="[secinfo]", frames=frames)
+    # Read from the SAME open serial handle: SerialDev.inp() reconfigures COM
+    # timeout on every read (transient "Cannot configure port" on usbser), and
+    # closing/reopening would discard payload frames already in the RX buffer.
+    import time
+    raw = s.d.port
+    attempts = 0
+    while len(frames) < NFRAMES:
+        if not frames:
+            if attempts:
+                time.sleep(0.5)
+            raw.write(A.pkt(102, 0))
+            attempts += 1
+            if attempts > 20:
+                break
+        f = raw.read(8)
+        if len(f) != 8:
+            print(f"[secinfo] read stopped after {len(frames)}/{NFRAMES} frames",
+                  flush=True)
+            break
+        if not frames and f[:4] == b"\x66\x00\x00\x00":
+            print(f"[secinfo] normal reply first ({attempts})", flush=True)
+            continue
+        frames.append(f)
+    raw.close()
     if len(frames) != NFRAMES:
         print(f"[secinfo] FAIL - got {len(frames)}/{NFRAMES} frames", flush=True)
         return 1
