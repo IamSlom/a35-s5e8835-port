@@ -723,13 +723,15 @@ sf_loop:
     """)
 
 
-def stage2_unlock_probe(tx_fn=0xF480FE9C, get_oem=0xF4889678):
+def stage2_unlock_probe(tx_fn=0xF480FE9C, get_oem=0xF4889678,
+                        part_lookup=0xF4884074, part_name=0xF4971E0C):
     """MMU-on read-only call to LK's dormant get_oem_unlock_val(1).
 
     Reads the `PERSISTENT` partition's last 0x200-byte block and returns its
     final byte (Android's OEM-unlock flag).  `w0=1` takes the direct
     PERSISTENT path, skipping the RPMB branch at 0xf4833b00.  Sends 5 frames:
-    "S2UNLK!!", SCTLR_EL1, TTBR0_EL1, TCR_EL1, x0 (OEM unlock flag / error).
+    "S2UNLK!!", SCTLR_EL1, TTBR0_EL1, TCR_EL1, x0 (OEM unlock flag / error),
+    x0 from 0xf4884074("PERSISTENT") (nonzero = partition exists).
     No writes, no OTP, no fuse.  Ends in `b spin`.
     """
     return BTI_JC + asm(f"""
@@ -760,11 +762,21 @@ clean1:
     blr x9
     str x0, [sp, #0x20]
     str wzr, [sp, #0x24]
+    {_imm64('x0', part_name)}
+    {_imm64('x9', part_lookup)}
+    blr x9
+    str x0, [sp, #0x28]
+    str wzr, [sp, #0x2c]
     add x20, sp, #0x20
+    add x21, sp, #0x50
+clean2:
     dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean2
     dsb sy
     add x22, sp, #0x20
-    mov w23, #1
+    mov w23, #2
     bl send_frames
 spin:
     b spin

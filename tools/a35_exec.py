@@ -1187,7 +1187,7 @@ def action_unlock_state(port, trace=False):
     stage2 = payloads.stage2_unlock_probe()
     payload = payloads.text_stage_payload(stage2)
     print(f"[unlk] stage2 {len(stage2)}B, writer {len(payload)}B", flush=True)
-    frames = _stage_and_stream(session, payload, 5, tag="[unlk]")
+    frames = _stage_and_stream(session, payload, 6, tag="[unlk]")
     for idx, frame in enumerate(frames):
         print(f"[unlk] frame {idx}: {frame.hex(' ')} "
               f"u64={int.from_bytes(frame, 'little'):#018x}", flush=True)
@@ -1196,17 +1196,11 @@ def action_unlock_state(port, trace=False):
         return 1
     sctlr = int.from_bytes(frames[1], "little")
     val = int.from_bytes(frames[4], "little") if len(frames) > 4 else None
+    part = int.from_bytes(frames[5], "little") if len(frames) > 5 else None
     print(f"[unlk] sctlr_el1.M={sctlr & 1}; get_oem_unlock_val(1) = "
-          f"{val if val is None else hex(val)}", flush=True)
-    if val == 1:
-        print("[unlk] PERSISTENT OEM unlock flag = 1 (unlocked state stored!)",
-              flush=True)
-    elif val == 0:
-        print("[unlk] PERSISTENT OEM unlock flag = 0 (locked / or read failed)",
-              flush=True)
-    else:
-        print("[unlk] FAIL - unexpected return", flush=True)
-        return 1
+          f"{val if val is None else hex(val)}; "
+          f"part_lookup('PERSISTENT') = {part if part is None else hex(part)}",
+          flush=True)
     return 0
 
 
