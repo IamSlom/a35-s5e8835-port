@@ -139,6 +139,27 @@ hidden bank-2 read commands past `0x116`, exactly matching the Dec-2026 BL's
 `BAN_ROM_SEC_BOOT_KEY2` read at `0x116`. Bank-2 read state is stable:
 `USE=0`, `BAN=0`, `CHECK=0x30214` (NOT_FUSED).
 
+### EL1 `0xc200101d` AVB SMC probe (safe, no crash)
+`tools/a35_exec.py --port COM5 sip-key-probe --sel <id>` calls Samsung's
+`0xc200101d` CM/AVB SMC with `harx.bin`'s register shape and a zeroed 0xC0
+physical buffer. From EL1 Download Mode:
+- `w1=7` (harx.bin's key-getter): `x0=0x51012`, no crash
+- `w1=0x10` (LK's read AVB pubkey): `x0=0x51019`, no crash
+
+Both are state-gated to normal boot; neither leaks key material. LK's strings
+mark `w1=5` (erase public_key), `9` (block AVB commands), and
+`3/4/0xa/0xb/0x11/0x12` (setters) — **never call those**.
+
+### Demo-keyset signed BL prepared locally
+`keys-demo/` (gitignored copy of upstream `signer/keys`) used with
+`tools/sign_bl.py work/demo/BL_stock.tar.md5 firmware/csc/A35X_EUR_OPEN.pit
+--keys keys-demo --soc s5e8835 --rollback 11 --force` →
+`work/demo/BL_stock_RESIGNED.tar.md5` (`--check ok: true`, all 12 images),
+`fld.bin` ST1 HMAC matches demo `hmac.bin`, corresponding bank-2 fuse value
+`43c88ab6aa5835c00372ea3515478b0655854b6938c9826102e33139d515b612`
+(`crc32=0x8C53BDC3`). This is the keyset our silicon-like model says BL0 would
+accept, generated via our standalone tooling with no SVE-folder dependency.
+
 ### Hard-warning precedent (same SoC)
 
 `m356b-key2-research-master/docs/M35_FUSE_ATTEMPT_1.md` records a real

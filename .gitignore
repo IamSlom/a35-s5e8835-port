@@ -17,6 +17,7 @@ ap_members.txt
 # secret key material
 keys-test/
 keys-local/
+keys-demo/
 signer/keys/
 
 # toolchain caches
