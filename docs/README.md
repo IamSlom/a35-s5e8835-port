@@ -14,6 +14,7 @@
 | [A35_OTP_READ_FINGERPRINT.md](A35_OTP_READ_FINGERPRINT.md) | Static classification of 18 zero-argument read selectors + safe read-only OTP fingerprint tooling (`otp-fingerprint`) |
 | [A35_SECLOG_DIAGNOSTICS.md](A35_SECLOG_DIAGNOSTICS.md) | Root-only `[SECLOG]` secure-world log channel for sacrificial diagnostics |
 | [A35_EUB_SOFTWARE_SWITCH.md](A35_EUB_SOFTWARE_SWITCH.md) | Software "Switch to EUB" from Odin mode on SM-A356E (no teardown) + BootROM dump path |
+| [A35_ODIN_INFO.md](A35_ODIN_INFO.md) | Safe read-only info available in Odin/Download Mode + LK's factory KEY2 provisioning path |
 | [A35_KEY2_ABI.md](A35_KEY2_ABI.md) | **Authoritative A35 KEY2 ABI from LK's `[OTP]` strings**: selectors `0x1`/`0x2`/`0x100`/`0x101`, 0xa0-byte struct; M35's `0x16`/`0x17` disproved |
 | [A35_BL0_DRYRUN.md](A35_BL0_DRYRUN.md) | Offline BL0-acceptance dry run: structural diff + CodeSigner v5 + ARM64 Unicorn KEY2 HMAC check on re-signed `fld.bin` (PASS) |
 | [A35_VIRTUAL_SESSION.md](A35_VIRTUAL_SESSION.md) | Integrated virtual A35 Download-Mode session on Unicorn: real LK chain + A35 KEY2 ABI + 12-image UFS flash + BL0 HMAC check |
