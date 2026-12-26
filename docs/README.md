@@ -17,6 +17,7 @@
 | [A35_ODIN_INFO.md](A35_ODIN_INFO.md) | Safe read-only info available in Odin/Download Mode + LK's factory KEY2 provisioning path |
 | [A35_OTHER_EXPLOITS.md](A35_OTHER_EXPLOITS.md) | Other Samsung-confirmed bootloader bugs affecting our Oct-2026 build (incl. CVE-2026-21204 secure boot bypass) |
 | [A35_BOOTLOADER_UNLOCK.md](A35_BOOTLOADER_UNLOCK.md) | Why OEM unlock is compiled out, anti-rollback, Dec-2026 `ROM_SEC_BOOT_KEY2` discovery, `otp-key2-probe` |
+| [A35_M35_BRICK_ANALYSIS.md](A35_M35_BRICK_ANALYSIS.md) | Deep dive into the M35 `0x16`/`0x17` brick, upstream issues #18/#20/#24/#25, Basse's BL0 key derivation |
 | [A35_KEY2_ABI.md](A35_KEY2_ABI.md) | **Authoritative A35 KEY2 ABI from LK's `[OTP]` strings**: selectors `0x1`/`0x2`/`0x100`/`0x101`, 0xa0-byte struct; M35's `0x16`/`0x17` disproved |
 | [A35_BL0_DRYRUN.md](A35_BL0_DRYRUN.md) | Offline BL0-acceptance dry run: structural diff + CodeSigner v5 + ARM64 Unicorn KEY2 HMAC check on re-signed `fld.bin` (PASS) |
 | [A35_VIRTUAL_SESSION.md](A35_VIRTUAL_SESSION.md) | Integrated virtual A35 Download-Mode session on Unicorn: real LK chain + A35 KEY2 ABI + 12-image UFS flash + BL0 HMAC check |
