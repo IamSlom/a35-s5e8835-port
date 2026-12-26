@@ -1008,11 +1008,12 @@ def action_live_identity(port, trace=False, resume=False,
     return 0 if ok else 1
 
 
-def action_otp_fingerprint(port, trace=False, resume=False):
-    """Read-only OTP selector fingerprint (x0..x3 for 18 zero-arg selectors).
+def action_otp_selectors(port, trace=False, resume=False,
+                         sels=payloads.OTP_READ_SELECTORS, tag="[otp]"):
+    """Read-only OTP selector fingerprint (x0..x3 for zero-arg read selectors).
 
-    Only calls selectors that A35 LK itself invokes with x2=x3=0; no DRAM
-    pointer is passed to EL3 and 0x1003 (OTP_SW_BLOCK enable) is excluded.
+    Only calls read-class selectors with x2=x3=0; no DRAM pointer is passed
+    to EL3 and 0x1003 (OTP_SW_BLOCK enable) is excluded.
     """
     if resume:
         session = Session.__new__(Session)
@@ -1023,31 +1024,49 @@ def action_otp_fingerprint(port, trace=False, resume=False):
     else:
         session = Session(port, trace)
         session.handshake()
-    sels = payloads.OTP_READ_SELECTORS
     code = payloads.otp_read_payload(sels)
     nframes = 1 + 4 * len(sels)
-    print(f"[otp] {len(sels)} zero-arg read selectors, {nframes} frames",
+    print(f"{tag} {len(sels)} zero-arg read selectors, {nframes} frames",
           flush=True)
     try:
         reply = session.boot_payload(code)
     except Exception as exc:
-        print(f"[otp] staging failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"{tag} staging failed: {type(exc).__name__}: {exc}", flush=True)
         return 1
     frames = []
     if reply and reply[:4] != b"\x66\x00\x00\x00":
         frames.append(reply)
-    frames = _poll_frames(session, nframes, tag="[otp]", frames=frames)
+    frames = _poll_frames(session, nframes, tag=tag, frames=frames)
     values = [int.from_bytes(f, "little") for f in frames]
     if len(values) != nframes or values[0] != int.from_bytes(b"OTPFPRNT", "little"):
-        print(f"[otp] FAIL - got {len(values)}/{nframes} frames", flush=True)
+        print(f"{tag} FAIL - got {len(values)}/{nframes} frames", flush=True)
         return 1
     for i, sel in enumerate(sels):
         regs = values[1 + 4 * i:5 + 4 * i]
-        print(f"[otp] sel={sel:#07x} x0={regs[0]:#x} x1={regs[1]:#x} "
+        print(f"{tag} sel={sel:#07x} x0={regs[0]:#x} x1={regs[1]:#x} "
               f"x2={regs[2]:#x} x3={regs[3]:#x}", flush=True)
-    print("[otp] PASS - read-only fingerprint complete, nothing written",
+    print(f"{tag} PASS - read-only fingerprint complete, nothing written",
           flush=True)
     return 0
+
+
+def action_otp_fingerprint(port, trace=False, resume=False):
+    """18 zero-arg read selectors confirmed on A35 LK."""
+    return action_otp_selectors(port, trace, resume,
+                                payloads.OTP_READ_SELECTORS, "[otp]")
+
+
+# Dec-2026 BL (A356EXXSDEZL1) adds OTP selectors 0x18 / 0x116
+# (BAN_ROM_SEC_BOOT_KEY2 program/read), proving a second secure-boot key
+# bank exists in A35 EL3.  Read-class selectors 0x114/0x115/0x116 are safe
+# zero-arg probes for that bank's state (no DRAM pointer, no writes).
+KEY2_READ_SELECTORS = (0x100, 0x101, 0x102, 0x114, 0x115, 0x116)
+
+
+def action_otp_key2_probe(port, trace=False, resume=False):
+    """Read-only probe of ROM_SEC_BOOT_KEY2 bank (0x114/0x115/0x116)."""
+    return action_otp_selectors(port, trace, resume,
+                                KEY2_READ_SELECTORS, "[key2]")
 
 
 def action_text_blk_probe(port, trace=False):
@@ -1559,6 +1578,9 @@ def main():
     otpf = sub.add_parser("otp-fingerprint")
     otpf.add_argument("--resume", action="store_true",
                       help="attach to a live LOKE session without handshake")
+    key2p = sub.add_parser("otp-key2-probe")
+    key2p.add_argument("--resume", action="store_true",
+                       help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1630,6 +1652,8 @@ def main():
                                         args.expect)
         if args.cmd == "otp-fingerprint":
             return action_otp_fingerprint(args.port, args.trace, args.resume)
+        if args.cmd == "otp-key2-probe":
+            return action_otp_key2_probe(args.port, args.trace, args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
