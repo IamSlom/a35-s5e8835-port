@@ -1180,6 +1180,36 @@ def action_text_blk_probe(port, trace=False):
     return 0
 
 
+def action_unlock_state(port, trace=False):
+    """Read-only OEM-unlock flag from LK's dormant get_oem_unlock_val(1)."""
+    session = Session(port, trace)
+    session.handshake()
+    stage2 = payloads.stage2_unlock_probe()
+    payload = payloads.text_stage_payload(stage2)
+    print(f"[unlk] stage2 {len(stage2)}B, writer {len(payload)}B", flush=True)
+    frames = _stage_and_stream(session, payload, 5, tag="[unlk]")
+    for idx, frame in enumerate(frames):
+        print(f"[unlk] frame {idx}: {frame.hex(' ')} "
+              f"u64={int.from_bytes(frame, 'little'):#018x}", flush=True)
+    if not frames or frames[0] != b"S2UNLK!!":
+        print("[unlk] FAIL - stage-2 did not report alive", flush=True)
+        return 1
+    sctlr = int.from_bytes(frames[1], "little")
+    val = int.from_bytes(frames[4], "little") if len(frames) > 4 else None
+    print(f"[unlk] sctlr_el1.M={sctlr & 1}; get_oem_unlock_val(1) = "
+          f"{val if val is None else hex(val)}", flush=True)
+    if val == 1:
+        print("[unlk] PERSISTENT OEM unlock flag = 1 (unlocked state stored!)",
+              flush=True)
+    elif val == 0:
+        print("[unlk] PERSISTENT OEM unlock flag = 0 (locked / or read failed)",
+              flush=True)
+    else:
+        print("[unlk] FAIL - unexpected return", flush=True)
+        return 1
+    return 0
+
+
 def action_text_write_probe(port, trace=False, part_name=b"fmp_selftest",
                             resume=False):
     """Text stage-2 single-sector blk_bwrite -> blk_bread -> restore probe.
@@ -1651,6 +1681,7 @@ def main():
     sweep = sub.add_parser("otp-read-sweep")
     sweep.add_argument("--resume", action="store_true",
                        help="attach to a live LOKE session without handshake")
+    sub.add_parser("unlock-state")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1728,6 +1759,8 @@ def main():
             return action_otp_key2_check(args.port, args.keys, args.trace)
         if args.cmd == "otp-read-sweep":
             return action_otp_read_sweep(args.port, args.trace, args.resume)
+        if args.cmd == "unlock-state":
+            return action_unlock_state(args.port, args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

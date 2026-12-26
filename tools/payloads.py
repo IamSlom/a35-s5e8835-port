@@ -723,6 +723,67 @@ sf_loop:
     """)
 
 
+def stage2_unlock_probe(tx_fn=0xF480FE9C, get_oem=0xF4889678):
+    """MMU-on read-only call to LK's dormant get_oem_unlock_val(1).
+
+    Reads the `PERSISTENT` partition's last 0x200-byte block and returns its
+    final byte (Android's OEM-unlock flag).  `w0=1` takes the direct
+    PERSISTENT path, skipping the RPMB branch at 0xf4833b00.  Sends 5 frames:
+    "S2UNLK!!", SCTLR_EL1, TTBR0_EL1, TCR_EL1, x0 (OEM unlock flag / error).
+    No writes, no OTP, no fuse.  Ends in `b spin`.
+    """
+    return BTI_JC + asm(f"""
+    movz x9, #0xfe00
+    movk x9, #0xe00f, lsl #16
+    mov sp, x9
+    mrs x19, sctlr_el1
+    str x19, [sp, #0x08]
+    mrs x19, ttbr0_el1
+    str x19, [sp, #0x10]
+    mrs x19, tcr_el1
+    str x19, [sp, #0x18]
+    {_imm64('x19', int.from_bytes(b'S2UNLK!!', 'little'))}
+    str x19, [sp, #0x00]
+    mov x20, sp
+    add x21, sp, #0x40
+clean1:
+    dc civac, x20
+    add x20, x20, #0x40
+    cmp x20, x21
+    b.lo clean1
+    dsb sy
+    mov x22, sp
+    mov w23, #4
+    bl send_frames
+    mov w0, #1
+    {_imm64('x9', get_oem)}
+    blr x9
+    str x0, [sp, #0x20]
+    str wzr, [sp, #0x24]
+    add x20, sp, #0x20
+    dc civac, x20
+    dsb sy
+    add x22, sp, #0x20
+    mov w23, #1
+    bl send_frames
+spin:
+    b spin
+send_frames:
+    stp x29, x30, [sp, #-0x10]!
+    mov x29, sp
+sf_loop:
+    mov x0, x22
+    mov w1, #8
+    {_imm64('x9', tx_fn)}
+    blr x9
+    add x22, x22, #8
+    subs w23, w23, #1
+    b.ne sf_loop
+    ldp x29, x30, [sp], #0x10
+    ret
+    """)
+
+
 WRITE_PATTERN = bytes.fromhex(
     "5332572d5041545445524e2d30303031"  # "S2W-PATTERN-0001"
     "21436587a9cbed0f1032547698badcfe")
