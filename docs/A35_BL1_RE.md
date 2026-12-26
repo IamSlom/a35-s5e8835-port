@@ -32,10 +32,30 @@ BL1 code** with a helper vtable and literal pools.
 - **Zero `smc` instructions** in `fld.bin`: BL1 runs at EL3 and accesses OTP /
   crypto via MMIO and `blr x8` helpers, not SMC.
 
-## Why this matters
+## BootROM dispatcher at `0x020200A4` (key finding)
 
-BL1 is the code that actually receives and verifies EPBL in Download Mode —
-the missing link for determining whether bank 2 (`0x16`/`0x17`) is consulted
-after fuse. Next step: map the `blr x8` vtable at `0x020200A4` and trace the
-EPBL signature/HMAC verification and OTP MMIO reads to see bank-1 vs bank-2
-key selection. Real BL0 BootROM is still not in any OTA image.
+`0x020200A4` is **never written** in `fld.bin` — it is initialized by BL0
+BootROM before BL1 starts. BL1 calls `(*(u32*)0x020200A4)(id)` to obtain
+BootROM API functions:
+
+| `w0` (id) | call site | what it returns / does |
+|---|---|---|
+| `2` | `0x20215b4`, `0x2021644` | crypto/hash function; called as `(dst, src, len, 2)` |
+| `3` | `0x2021b84`, `0x20216f4` | BootROM verify/utility function |
+| `4` | `0x2022488` | printf (`"BL1:ver "` at `0x202248c`) |
+| `5` | `0x20202e4` | init, called with `(1, 1)` |
+| `7` | `0x20216f4` | **EPBL signature/cert verifier**: `0x20216cc` computes `x21 = rx_ctx + (size - 0x200)` (the 0x200-byte signature footer), calls id `7`, then `blr x0` |
+
+`0x2020f38` = EPBL USB receive; `0x2021504` = header geometry check →
+"EPBL Header pass" (`0x2020fbc`) / "EPBL Header fail" (`0x2020fec`).
+`0x2021db4` is a BootROM-style signature/cert parser (`0x5001`/`0x5002`
+error codes, `cmp w9, #0x11`, `cmp w11, #0x200`).
+
+## Consequence for the bank-2 question
+
+BL1 delegates signature verification **and key-bank selection** to BL0
+BootROM through `[0x020200A4]` (especially id `7`). All implementations of
+those APIs live in **BL0 ROM**, which is still absent from every OTA image.
+So `fld.bin` gives us the exact BL0↔BL1 ABI boundary, but cannot by itself
+reveal whether BL0 consults bank 1 or bank 2 after `0x17` sets USE2. A BL0
+dump (EUB/Houston) or an irreversible hardware test is still required.
