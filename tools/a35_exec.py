@@ -1180,6 +1180,27 @@ def action_text_blk_probe(port, trace=False):
     return 0
 
 
+def action_bl0_info(port, trace=False):
+    """Single-session read of BL1 BSS 0x02020000..0x02020200 (read-only).
+
+    Extracts the BootROM dispatcher pointer at 0x020200a4 initialized by BL0
+    before BL1 starts, plus BL1's other API/context pointers and strings.
+    """
+    session = Session(port, trace)
+    session.handshake()
+    data = session.read_mem(0x02020000, 0x200)
+    for off in range(0, len(data), 16):
+        chunk = data[off:off + 16]
+        txt = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        print(f"[bl0] {0x02020000 + off:#x}: {chunk.hex(' '):<47} {txt}",
+              flush=True)
+    ptrs = (0x0c, 0x2c, 0x64, 0xa4, 0x120, 0x124, 0x128, 0x16cc)
+    print("[bl0] pointers:",
+          {f"{0x02020000 + o:#x}": hex(struct.unpack_from("<I", data, o)[0])
+           for o in ptrs}, flush=True)
+    return 0
+
+
 def action_unlock_state(port, trace=False):
     """Read-only OEM-unlock flag from LK's dormant get_oem_unlock_val(1)."""
     session = Session(port, trace)
@@ -1676,6 +1697,7 @@ def main():
     sweep.add_argument("--resume", action="store_true",
                        help="attach to a live LOKE session without handshake")
     sub.add_parser("unlock-state")
+    sub.add_parser("bl0-info")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1755,6 +1777,8 @@ def main():
             return action_otp_read_sweep(args.port, args.trace, args.resume)
         if args.cmd == "unlock-state":
             return action_unlock_state(args.port, args.trace)
+        if args.cmd == "bl0-info":
+            return action_bl0_info(args.port, args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
