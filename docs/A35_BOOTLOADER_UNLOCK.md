@@ -108,6 +108,15 @@ layout for bank 2 (no crash, unlike bank 1's `0x100` with a synthetic key).
 The fuse-write ABI is therefore as validated as possible without spending the
 fuse — the remaining unknown is BL0's behaviour after `0x16`/`0x17`.
 
+### Full read-class OTP sweep (`otp-read-sweep`, 0x100..0x11F)
+
+32 zero-arg selectors, 129 frames, nothing written. `0x115` / `0x116` are
+the **last implemented** selectors (`0x117..0x11c` return `0x3020e x1=0x3000`,
+`0x11e`/`0x11f` return `0x3020e x1=0x1ca0` — unsupported). So there are no
+hidden bank-2 read commands past `0x116`, exactly matching the Dec-2026 BL's
+`BAN_ROM_SEC_BOOT_KEY2` read at `0x116`. Bank-2 read state is stable:
+`USE=0`, `BAN=0`, `CHECK=0x30214` (NOT_FUSED).
+
 ### Hard-warning precedent (same SoC)
 
 `m356b-key2-research-master/docs/M35_FUSE_ATTEMPT_1.md` records a real

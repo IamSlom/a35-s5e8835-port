@@ -1074,6 +1074,12 @@ def action_otp_key2_probe(port, trace=False, resume=False):
                                 KEY2_READ_SELECTORS, "[key2]")
 
 
+def action_otp_read_sweep(port, trace=False, resume=False):
+    """Read-only sweep of all 0x100..0x11f read-class selectors (x2=x3=0)."""
+    return action_otp_selectors(port, trace, resume,
+                                tuple(range(0x100, 0x120)), "[otpsweep]")
+
+
 def action_otp_key2_check(port, keys=Path("keys-test"), trace=False):
     """Read-only SMC 0x114 CHECK of bank 2 with our derived otp_data.
 
@@ -1642,6 +1648,9 @@ def main():
     key2c = sub.add_parser("otp-key2-check")
     key2c.add_argument("--keys", type=Path, default=Path("keys-test"),
                        help="keys dir containing hmac.bin + st1.pem")
+    sweep = sub.add_parser("otp-read-sweep")
+    sweep.add_argument("--resume", action="store_true",
+                       help="attach to a live LOKE session without handshake")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1717,6 +1726,8 @@ def main():
             return action_otp_key2_probe(args.port, args.trace, args.resume)
         if args.cmd == "otp-key2-check":
             return action_otp_key2_check(args.port, args.keys, args.trace)
+        if args.cmd == "otp-read-sweep":
+            return action_otp_read_sweep(args.port, args.trace, args.resume)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":
