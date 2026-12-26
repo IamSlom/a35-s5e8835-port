@@ -278,7 +278,26 @@ def selftest(session, bundle, op_blob, otp_data, entries, observable=False,
         print("SELFTEST FAIL - unexpected SMC pattern in fuse writer",
               flush=True)
         return False
-    payload = payload.replace(SMC_ENC, MOVN_X0)
+    if bank2:
+        # The three read-only guard SMCs (0x114/0x115/0x116) would abort before
+        # the fuse SMC once patched to an error return. Replace only the first
+        # guard SMC with a 4-byte branch to the first fuse SMC, then disable
+        # both fuse SMCs with movn x0,#0. No SMC is ever issued on hardware.
+        from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+        offs = [insn.address for insn in
+                Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(payload, 0)
+                if insn.mnemonic == "smc"]
+        if len(offs) != 5:
+            print("SELFTEST FAIL - bank2 SMC offsets", flush=True)
+            return False
+        delta = (offs[3] - offs[0]) // 4
+        branch = (0x14000000 | (delta & 0x03FFFFFF)).to_bytes(4, "little")
+        payload = (payload[:offs[0]] + branch
+                   + payload[offs[0] + 4:offs[3]]
+                   + MOVN_X0 + payload[offs[3] + 4:offs[4]]
+                   + MOVN_X0 + payload[offs[4] + 4:])
+    else:
+        payload = payload.replace(SMC_ENC, MOVN_X0)
     if observable:
         tail = payloads.asm(f"""
         {payloads._imm64('x9', payloads.STATUS_ADDR)}
