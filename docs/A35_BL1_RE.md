@@ -84,3 +84,25 @@ real outcomes, and it means any future bank-2 attempt should use the upstream
 demo keyset rather than a freshly generated one. `OTP_KEY2_CRC = 0x8C53BDC3`
 from upstream `loader/payload.c` also independently confirms our `otp_data`
 CRC32 formula.
+
+## Samsung's actual burning path (where the OTP code lives)
+
+Samsung does **not** burn KEY2 from raw silicon logic alone: the SoC contains
+BL0 mask ROM **and** one-way eFuses, and factory/LK provisioning calls
+`SMC 0xc2001014` into the loaded EL3 secure monitor. We disassembled that
+exact LK path in `make_security_decisions` (`0xf488a9d0`): `0x100` check →
+`0x1` program → `0x2` enable → `0x101` read (live `0x101=1`).
+
+Search of the plaintext code we have:
+
+| image | SMCs found | OTP `0xc2001014`? |
+|---|---|---|
+| `sboot.bin` pre-LK (`0x0..0xf1000`) | 23 SIP SMCs (`x0=-0xe6..-0xf4`) | **no** |
+| `harx.bin` (plaintext H-Arx EL2/EL3 plug-in) | 18 SMCs incl. `0xc200101d` (`w1=7`, 0xC0 buffer @ `0x34d0`), `0xc2001027` (@ `0x82f0`), plus MMIO range-map calls via `bl 0xd388` to `0xc2000000`/`0x82000000` | **no `0xc2001014`** |
+| `fld.bin` (BL1) | 0 (delegates via `[0x020200a4]`) | **no** |
+
+So the `0xc2001014` OTP SMC handler lives in the **encrypted `tzsw.img`**
+(`Bien`/`teegris`, entropy 7.9979) and/or BL0 mask ROM — not in any plaintext
+image we have. The `0xc200101d` key-access SMC in `harx.bin` is a notable
+lead for reading EL3-held key material, but its behaviour from EL1 is unknown
+and must not be probed blindly on hardware.
