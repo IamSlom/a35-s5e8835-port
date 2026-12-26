@@ -64,6 +64,28 @@ Dec-2026 Release 1): *"Improper privilege management in Bootloader prior to
 SMR Dec-2026 Release 1 allows physical privileged attackers to bypass secure
 boot."* Samsung's fix adds the ban control for the second key bank.
 
+**Independent public confirmation:** `xcracker000/CVE-2024-56426` (Exynos9830
+BootROM exploit, SM-G985F) publishes the exact Samsung OTP key-bank table:
+
+| Key 1 | value | Key 2 | value |
+|---|---|---|---|
+| `CMD_W_ROM_SEC_BOOT_KEY1` | `0x001` | `CMD_W_ROM_SEC_BOOT_KEY2` | `0x016` |
+| `CMD_W_USE_ROM_SEC_BOOT_KEY1` | `0x002` | `CMD_W_USE_ROM_SEC_BOOT_KEY2` | `0x017` |
+| `CMD_C_ROM_SEC_BOOT_KEY1` | `0x100` | `CMD_C_ROM_SEC_BOOT_KEY2` | `0x114` |
+| `CMD_R_USE_ROM_SEC_BOOT_KEY1` | `0x101` | `CMD_R_USE_ROM_SEC_BOOT_KEY2` | `0x115` |
+
+plus `0x18`/`0x116` for BAN_KEY2 confirmed in A35 ZL1. Every inferred bank-2
+selector matches. Their flow also patches LK's SMC IDs to key-2 and embeds the
+32-byte eFuse key in `sboot.bin` — on A35 our Download Mode payload calls
+`0x16`/`0x17` directly, so no LK SMC patch is needed for the fuse itself.
+
+### One UI 8.5 (`A356EXXSBDZH1`, bit 11) comparison
+Same bootloader bit B (11) as `A356EXXUBEZJ2`, so downgrade is permitted.
+LK diff: 1.73 MB changed bytes, but **identical** OEM-unlock and OTP posture —
+no `"OEM LOCK"`, `androidboot.other.locked=1` hardcoded (`0xf487e678`,
+`mov w1,#1`), `get_oem_unlock_val` dead code, and the same SMC selector set.
+Downgrading to 8.5 changes nothing about bank 2 or OEM unlock.
+
 ### Read-only live probe — RESULT (2026-12-26)
 
 `tools/a35_exec.py --port COM5 otp-key2-probe` calls the six read-class
