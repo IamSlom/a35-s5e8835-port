@@ -20,6 +20,7 @@ import json
 import struct
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import usb.core
@@ -293,11 +294,13 @@ class Session:
             struct.pack_into("<Q", ctx, off, value)
         return bytes(ctx)
 
-    def boot_payload(self, payload):
+    def boot_payload(self, payload, extra=()):
         """Stage payload + context + stack, arm the TX trampoline, trigger.
 
-        Returns the raw 8-byte reply to the arming command (the payload can
-        replace it), or None if the transport ended first.
+        `extra` is an iterable of (addr, bytes) staged in ascending address
+        order (e.g. an 0xa0-byte `otp_data` at 0xE0002000).  Returns the raw
+        8-byte reply to the arming command (the payload can replace it), or
+        None if the transport ended first.
         """
         ctx = self.build_context(MMU_DISABLE, LDP_BR_X2, LDP_BR_X2,
                                  STACK_ADDR, CLEAN_DCACHE, SPSR_EL1H_MASKED)
@@ -305,10 +308,12 @@ class Session:
 
         self.enter_compressed()
         cursor = 0
-        for addr, data in ((OUT_BASE, payload),
-                           (CTX_ADDR, ctx),
-                           (STACK_ADDR, stack),
-                           (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])):
+        layout = [(OUT_BASE, payload),
+                  (CTX_ADDR, ctx),
+                  (STACK_ADDR, stack),
+                  (REPLY_PTR, struct.pack("<Q", CTX_ADDR)[:6])]
+        layout.extend(extra)
+        for addr, data in sorted(layout, key=lambda item: item[0]):
             print(f"[boot] stage {addr:#x} ({len(data)} bytes)", flush=True)
             cursor = self.write_mem(cursor, addr, data)
 
@@ -1069,6 +1074,59 @@ def action_otp_key2_probe(port, trace=False, resume=False):
                                 KEY2_READ_SELECTORS, "[key2]")
 
 
+def action_otp_key2_check(port, keys=Path("keys-test"), trace=False):
+    """Read-only SMC 0x114 CHECK of bank 2 with our derived otp_data.
+
+    Passes the exact 0xa0-byte `otp_data` struct (key, key_len=0x20, CRC32)
+    to `CMD_C_ROM_SEC_BOOT_KEY2` (0x114) at 0xE0002000.  Check never fuses,
+    but note a synthetic-key 0x100 check on bank 1 crashed EL3 once, so EL3
+    may fault; worst case the phone wedges and needs a reboot.
+    """
+    import key2
+    keys = Path(keys).resolve()
+    key = key2.fuse_key(keys)
+    otp = bytearray(0xA0)
+    otp[0:32] = key
+    struct.pack_into("<II", otp, 0x80, 32, zlib.crc32(key) & 0xFFFFFFFF)
+    otp = bytes(otp)
+    print(f"[key2chk] derived fuse_key={key[:8].hex()}... "
+          f"crc32={zlib.crc32(key) & 0xFFFFFFFF:#x}", flush=True)
+
+    sels = [(0x114, 0xE0002000)]
+    code = payloads.otp_read_payload(sels)
+    nframes = 1 + 4 * len(sels)
+    session = Session(port, trace)
+    session.handshake()
+    print(f"[key2chk] staging 0xa0 otp_data at 0xe0002000 + "
+          f"{len(code)}B check payload", flush=True)
+    try:
+        reply = session.boot_payload(code, extra=[(0xE0002000, otp)])
+    except Exception as exc:
+        print(f"[key2chk] staging failed: {type(exc).__name__}: {exc}",
+              flush=True)
+        return 1
+    frames = []
+    if reply and reply[:4] != b"\x66\x00\x00\x00":
+        frames.append(reply)
+    frames = _poll_frames(session, nframes, tag="[key2chk]", frames=frames)
+    values = [int.from_bytes(f, "little") for f in frames]
+    if len(values) != nframes or values[0] != int.from_bytes(b"OTPFPRNT", "little"):
+        print(f"[key2chk] FAIL - got {len(values)}/{nframes} frames", flush=True)
+        return 1
+    regs = values[1:5]
+    print(f"[key2chk] sel=0x114 x0={regs[0]:#x} x1={regs[1]:#x} "
+          f"x2={regs[2]:#x} x3={regs[3]:#x}", flush=True)
+    meaning = {
+        0x0: "OUR KEY MATCHES A FUSED BANK-2 KEY (unexpected)",
+        0x30213: "RV_OTP_CHECK_KEY_CMP_FAIL (bank 2 has a different key)",
+        0x30214: "RV_OTP_CHECK_KEY_NOT_FUSED (bank 2 blank - expected)",
+        0x3023A: "capability/info word, not an otp_data-based verdict",
+    }.get(regs[0], "unknown EL3 return")
+    print(f"[key2chk] {meaning}", flush=True)
+    print("[key2chk] PASS - read-only CHECK, nothing written", flush=True)
+    return 0
+
+
 def action_text_blk_probe(port, trace=False):
     """Text stage-2 probe: copy code into LK text, re-enable the MMU, blk_bread.
 
@@ -1581,6 +1639,9 @@ def main():
     key2p = sub.add_parser("otp-key2-probe")
     key2p.add_argument("--resume", action="store_true",
                        help="attach to a live LOKE session without handshake")
+    key2c = sub.add_parser("otp-key2-check")
+    key2c.add_argument("--keys", type=Path, default=Path("keys-test"),
+                       help="keys dir containing hmac.bin + st1.pem")
     sub.add_parser("slot-names")
     sub.add_parser("patch-registration")
     otp_state = sub.add_parser("otp-state")
@@ -1654,6 +1715,8 @@ def main():
             return action_otp_fingerprint(args.port, args.trace, args.resume)
         if args.cmd == "otp-key2-probe":
             return action_otp_key2_probe(args.port, args.trace, args.resume)
+        if args.cmd == "otp-key2-check":
+            return action_otp_key2_check(args.port, args.keys, args.trace)
         if args.cmd == "slot-names":
             return action_slot_names(args.port, args.trace)
         if args.cmd == "patch-registration":

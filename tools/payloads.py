@@ -1498,12 +1498,13 @@ def otp_read_payload(selectors=OTP_READ_SELECTORS, smc=LIVE_ID_SMC,
         _imm64("x19", 0x544E52504650544F),  # "OTPFPRNT!"
         "    str x19, [sp, #0]",
     ]
-    for i, sel in enumerate(selectors):
+    for i, item in enumerate(selectors):
+        sel, x2 = item if isinstance(item, tuple) else (item, 0)
         off = 8 + 32 * i
         lines += [
             _imm64("x0", smc),
             f"    mov w1, #{sel:#x}",
-            "    mov x2, xzr",
+            _imm64("x2", x2) if x2 else "    mov x2, xzr",
             "    mov x3, xzr",
             "    dsb sy",
             "    smc #0",

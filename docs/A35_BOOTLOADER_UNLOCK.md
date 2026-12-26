@@ -90,6 +90,24 @@ This is decisive:
    implemented in `tools/payloads.py::fuse_smc_sequence()` and modelled in
    `tools/emu_fuse_flash.py` / `tools/emu_otp_abi.py`.
 
+### Read-only bank-2 CHECK with our `otp_data` — RESULT (2026-12-26)
+
+`tools/a35_exec.py --port COM5 otp-key2-check` stages the exact 0xA0-byte
+`otp_data` (derived `fuse_key`, `key_len=0x20`, `CRC32`) at `0xE0002000` and
+issues only `SMC(0xC2001014, x1=0x114, x2=0xE0002000, x3=0)`:
+
+```
+[key2chk] derived fuse_key=a4523c178df166e3... crc32=0xf11d4c2b
+[key2chk] sel=0x114 x0=0x30214 x1=0x3040 x2=0x0 x3=0x0
+[key2chk] RV_OTP_CHECK_KEY_NOT_FUSED (bank 2 blank - expected)
+```
+
+`0x30214` is Samsung's documented `RV_OTP_CHECK_KEY_NOT_FUSED`. This confirms
+**both** that bank 2 is unfused **and** that EL3 accepts our exact `otp_data`
+layout for bank 2 (no crash, unlike bank 1's `0x100` with a synthetic key).
+The fuse-write ABI is therefore as validated as possible without spending the
+fuse — the remaining unknown is BL0's behaviour after `0x16`/`0x17`.
+
 ### Hard-warning precedent (same SoC)
 
 `m356b-key2-research-master/docs/M35_FUSE_ATTEMPT_1.md` records a real
