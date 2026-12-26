@@ -79,6 +79,7 @@ def main():
     # closing/reopening would discard payload frames already in the RX buffer.
     import time
     raw = s.d.port
+    raw.timeout = 3
     attempts = 0
     while len(frames) < NFRAMES:
         if not frames:
@@ -98,15 +99,18 @@ def main():
             continue
         frames.append(f)
     raw.close()
+    k = 0
+    for name, _addr, n in REGIONS:
+        got = min(n, max(0, len(frames) - k))
+        if got:
+            print(f"{name}: " + " ".join(
+                f"{int.from_bytes(frames[k + j], 'little'):#018x}"
+                for j in range(got)) +
+                (f"  (missing {n - got})" if got < n else ""))
+        k += n
     if len(frames) != NFRAMES:
         print(f"[secinfo] FAIL - got {len(frames)}/{NFRAMES} frames", flush=True)
         return 1
-    k = 0
-    for name, _addr, n in REGIONS:
-        print(f"{name}: " + " ".join(
-            f"{int.from_bytes(frames[k + j], 'little'):#018x}"
-            for j in range(n)))
-        k += n
     print("[secinfo] done - phone is spinning; reboot into Download Mode")
     return 0
 
