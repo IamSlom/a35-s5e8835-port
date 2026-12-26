@@ -59,3 +59,28 @@ those APIs live in **BL0 ROM**, which is still absent from every OTA image.
 So `fld.bin` gives us the exact BL0↔BL1 ABI boundary, but cannot by itself
 reveal whether BL0 consults bank 1 or bank 2 after `0x17` sets USE2. A BL0
 dump (EUB/Houston) or an irreversible hardware test is still required.
+
+## Silicon-like Unicorn chain (`tools/emu_silicon_chain.py`)
+
+Executes real ARM64 BL1 (`fld.bin` 0x2600 B at `0x02020000` with the mocked
+BL0 dispatcher installed at `[0x020200a4]`), real `payloads.fuse_smc_sequence()`
+(`0x16`→`0x17`→`0x101` against mocked two-bank EL3), and real
+`payloads.bl0_hmac_check()` over a freshly ST1-re-signed `fld.bin`.
+
+**BL0 key-commitment hypothesis:** `fuse_key = HMAC(hmac.bin, st1_pub[:136])[:32]
+XOR hmac.bin` is a one-way commitment. If BL0 ROM knows `hmac.bin` (e.g. the
+public Samsung test HMAC key from upstream `signer/keys`), then a fuse value
+derived from a *different*, freshly generated `hmac.bin` cannot match BL0's
+commitment and BL0 rejects the image. The model reproduces both public
+datapoints:
+
+| keyset | fuse value | BL0 verdict (model) | real-world analogue |
+|---|---|---|---|
+| upstream demo `signer/keys` | `43c88ab6...` | **BOOT ACCEPTED** | upstream s5e8825/s5e9925 fused devices boot |
+| fresh `keys-test` | `a4523c17...` | **REJECTED → BRICK** | M35 `0x16`/`0x17` hard brick (fresh keyset) |
+
+This is a **model**, not BL0 ROM: it is the first hypothesis explaining both
+real outcomes, and it means any future bank-2 attempt should use the upstream
+demo keyset rather than a freshly generated one. `OTP_KEY2_CRC = 0x8C53BDC3`
+from upstream `loader/payload.c` also independently confirms our `otp_data`
+CRC32 formula.
