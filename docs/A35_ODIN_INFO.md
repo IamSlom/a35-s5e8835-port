@@ -88,12 +88,15 @@ programmed and active (either at the factory or by LK's own
 cannot be overwritten with our key — so a custom KEY2 `0x1` program on this
 phone is unlikely to work and risks bricking it.
 
-The only remaining hope is that A35's EL3 maps `0x1`/`0x2` to a *separate*
-blank customer keybank (like Exynos 990's `0x16`/`0x17` vs `0x1`/`0x2`), but
-A35 LK only uses `0x1`/`0x2`, and `0x100` with a synthetic key crashed EL3 —
-consistent with an already-burned, mismatched key. We cannot confirm safely on
-hardware; a BootROM/EL3 dump is the only way to settle it without spending a
-device.
+**Update (2026-12-26, `otp-key2-probe`):** that "only remaining hope" is now
+confirmed. A35 EL3 does have a *second* blank key bank: `0x114` (check),
+`0x115` (read USE), `0x116` (read BAN) are implemented on our ZJ2 EL3, and
+live readback gave **`0x115=0`, `0x116=0`** (bank 2 not enabled, not banned),
+while bank 1 `0x101=1` is Samsung's. Dec-2026 BL `A356EXXSDEZL1` adds
+`0x18`/`0x116` = `BAN_ROM_SEC_BOOT_KEY2`, confirming the bank-2 naming.
+`0x1`/`0x2` (our `--flash` path) targets bank 1 and is a dead end; `0x16`/`0x17`
+targets bank 2 — but an `0x16`/`0x17` attempt hard-bricked a sibling s5e8835
+M35. See `docs/A35_BOOTLOADER_UNLOCK.md`.
 
 ### Hardware result (`tools/a35_dump_security.py --port COMx`, 2026-12-26)
 

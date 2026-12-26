@@ -64,21 +64,41 @@ Dec-2026 Release 1): *"Improper privilege management in Bootloader prior to
 SMR Dec-2026 Release 1 allows physical privileged attackers to bypass secure
 boot."* Samsung's fix adds the ban control for the second key bank.
 
-### Read-only live probe
+### Read-only live probe — RESULT (2026-12-26)
 
-New action `tools/a35_exec.py --port COM5 otp-key2-probe` calls the six
-read-class selectors `(0x100, 0x101, 0x102, 0x114, 0x115, 0x116)` with
-`x2=x3=0`, no DRAM pointer, no OTP writes:
+`tools/a35_exec.py --port COM5 otp-key2-probe` calls the six read-class
+selectors `(0x100, 0x101, 0x102, 0x114, 0x115, 0x116)` with `x2=x3=0`, no DRAM
+pointer, no OTP writes:
 
 ```
-python tools\a35_exec.py --port COM5 otp-key2-probe
+[key2] sel=0x00100 x0=0x3023a x1=0x3040 x2=0x0 x3=0x0   # bank1 CHECK (needs otp_data ptr)
+[key2] sel=0x00101 x0=0x0     x1=0x0    x2=0x1 x3=0x0   # bank1 USE = 1 (Samsung key fused)
+[key2] sel=0x00102 x0=0x3020e x1=0x3000 x2=0x0 x3=0x0   # bank1 BAN read
+[key2] sel=0x00114 x0=0x3023a x1=0x3000 x2=0x0 x3=0x0   # bank2 CHECK (implemented!)
+[key2] sel=0x00115 x0=0x0     x1=0x0    x2=0x0 x3=0x0   # bank2 USE = 0 (NOT enabled)
+[key2] sel=0x00116 x0=0x0     x1=0x0    x2=0x0 x3=0x0   # bank2 BAN = 0 (NOT banned)
 ```
 
-- `x2=0` on `0x115` (read USE of bank 2) means bank 2 is **not enabled** —
-  the custom-key fuse path on bank 2 may be viable.
-- `x2=1` means bank 2 is already active too (like bank 1's `0x101=1`).
-- Error codes on `0x115`/`0x116` mean those selectors are not implemented in
-  the older ZJ2 EL3.
+This is decisive:
+
+1. **Bank 2 exists and is implemented on our ZJ2 EL3** — `0x114`, `0x115`,
+   `0x116` all return valid responses (not "unknown selector").
+2. **Bank 2 is blank**: USE=0, BAN=0. So the earlier "KEY2 is already fused,
+   <10% chance" conclusion applied only to **bank 1** (`0x1`/`0x2`), which
+   `flash_images.py --flash` targets. Bank 1 is Samsung's and cannot be reused.
+3. The correct bank-2 program/enable SMCs (`0x16` / `0x17`) are already
+   implemented in `tools/payloads.py::fuse_smc_sequence()` and modelled in
+   `tools/emu_fuse_flash.py` / `tools/emu_otp_abi.py`.
+
+### Hard-warning precedent (same SoC)
+
+`m356b-key2-research-master/docs/M35_FUSE_ATTEMPT_1.md` records a real
+`0x16`/`0x17` + re-signed `fld.bin` run on a Galaxy M35 5G (also Exynos 1380,
+`s5e8835`): the device **hard-bricked** — no power, no USB, no Download Mode.
+Fusing bank 2 is one-way and may override or disable the bank-1 trust chain.
+**Do not run `0x16`/`0x17` on the working phone.** Our offline BL0 chain audit
+(`docs/A35_BL0_DRYRUN.md`, 7/7 PASS) verifies our own side of the signing, but
+cannot prove BL0's behaviour once bank 2 is enabled.
 
 The payload ends in `b spin`, so reboot into Download Mode after running it.
 
@@ -86,11 +106,13 @@ The payload ends in `b spin`, so reboot into Download Mode after running it.
 
 - Conventional OEM unlock: **impossible in software on this BL bit** — stripped
   from LK, downgrade blocked by anti-rollback.
-- Custom key in bank 1 (`0x1`/`0x2`): **already fused** (`0x101=1`).
-- Custom key in bank 2 (`0x16`/`0x17`): **newly discovered possibility**,
-  pending the read-only `otp-key2-probe` result and EL3 command support on ZJ2.
+- Custom key in bank 1 (`0x1`/`0x2`): **already fused** (`0x101=1`) — dead end.
+- Custom key in bank 2 (`0x16`/`0x17`): **blank and live on this phone**
+  (`0x115=0`, `0x116=0`) — the only realistic path to a custom-bootable
+  bootloader, but **irreversible and proven to hard-brick a sibling s5e8835
+  device**. Needs a sacrificial device or informed explicit authorization.
 - CVE-2026-21204 secure-boot bypass: real, affects this exact build, no public
-  PoC; the ZL1 diff now identifies `BAN_ROM_SEC_BOOT_KEY2` as part of the fix.
+  PoC; the ZL1 diff identifies `BAN_ROM_SEC_BOOT_KEY2` as part of the fix.
 
 See also: `docs/A35_OTHER_EXPLOITS.md`, `docs/A35_KEY2_ABI.md`,
 `docs/A35_ODIN_INFO.md`.
