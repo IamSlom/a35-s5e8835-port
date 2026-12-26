@@ -4,7 +4,18 @@ Derived by mapping A35 LK's **110 `[OTP]` log strings** to their `0xC2001014`
 SMC call sites in `sboot.bin` (`A356EXXUBEZJ2`). This is **A35-specific
 evidence**, not inherited from M35.
 
-## Critical finding: M35's `0x16`/`0x17` are WRONG for A35
+> **2026-12-26 correction:** `0x1`/`0x2`/`0x100`/`0x101` are **bank 1**
+> (Samsung's, live `0x101=1` — already fused). A35 EL3 also implements a
+> **second, blank bank**: live `otp-key2-probe` returned `0x114` implemented,
+> `0x115` (USE bank2) = `0`, `0x116` (BAN bank2) = `0`, and Dec-2026 BL adds
+> `0x18`/`0x116` = `BAN_ROM_SEC_BOOT_KEY2`. So `0x16`/`0x17` are absent from
+> **LK** (LK never uses bank 2) but are **not unknown to EL3** — they are the
+> bank-2 program/enable selectors, which `payloads.fuse_smc_sequence()` uses.
+> See `docs/A35_BOOTLOADER_UNLOCK.md`. The table below still accurately
+> describes bank 1 / LK, but the headline "`0x16`/`0x17` are WRONG for A35"
+> is superseded.
+
+## Critical finding (bank 1 / LK): M35's `0x16`/`0x17` are not used by A35 LK
 
 | Operation | M35 / upstream PoC | **A35 (from LK)** |
 |---|---|---|
